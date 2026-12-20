@@ -1,7 +1,11 @@
 @file:When(BuildTarget.IS_TEST)
 
+import std.fs
 import std.io
+import std.os
+import std.strings
 import std.testing
+import std.time
 
 struct ChunkedReader {
 	data: List[U8]
@@ -676,4 +680,50 @@ fun TestFuzzyMatcherReuseAndUnicode(t: ^testing.Test) {
 		}
 		.None => t.Assert(false)
 	}
+}
+
+@Test
+fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
+	// P0: all Prompt runners must enter raw/cbreak mode and restore it on exit.
+	let enter = RawModeEnterCommand()
+	let restore = RawModeRestoreCommand()
+	t.Assert(enter.Contains("-echo"))
+	t.Assert(enter.Contains("-icanon"))
+	t.Assert(enter.Contains("-isig"))
+	t.Assert(restore.Contains("echo"))
+	t.Assert(restore.Contains("icanon"))
+
+	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+
+	// Mock `stty` with a PATH shim and verify enter/restore invoke the expected arguments.
+	let prevPath = os.Env("PATH")
+	let dir = "/tmp/lin_prompt_stty_" + I64ToString(time.NowNanos())
+	let logPath = dir + "/log.txt"
+	let sttyPath = dir + "/stty"
+	_ = fs.EnsureDir(dir)
+	let script = "#!/bin/sh\nprintf '%s\\\\n' \"$*\" >> \"" + logPath + "\"\nexit 0\n"
+	_ = fs.WriteText(sttyPath, script)
+	_ = os.RunCmd("chmod +x " + sttyPath)
+	_ = os.SetEnv("PATH", dir + ":" + prevPath)
+	defer {
+		_ = os.SetEnv("PATH", prevPath)
+		_ = fs.RemoveAll(dir)
+	}
+
+	let entered = TryEnterRawTerminalMode()
+	t.Assert(entered)
+	RestoreTerminalMode()
+	let log = fs.ReadText(logPath) ?? ""
+	t.Assert(log.Contains("-echo"))
+	t.Assert(log.Contains("-icanon"))
+	t.Assert(log.Contains("-isig"))
+	t.Assert(log.Contains("min"))
+	t.Assert(log.Contains("echo"))
+	t.Assert(log.Contains("icanon"))
+	t.Assert(log.Contains("isig"))
+	// Enter sequence comes before restore sequence
+	let enterPos = log.IndexOf("-icanon")
+	let restorePos = log.IndexOf("echo icanon")
+	t.Assert(enterPos >= 0)
+	t.Assert(restorePos > enterPos)
 }
