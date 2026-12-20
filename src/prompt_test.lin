@@ -695,35 +695,63 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 
 	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
 
-	// Mock `stty` with a PATH shim and verify enter/restore invoke the expected arguments.
+	// Mock `stty` with a PATH shim: capture original state via `-g`, enter raw mode,
+	// then verify restore passes the exact saved state (not a hardcoded reset).
+	let savedState = "gfmt1:cflag=4b00:iflag=6b02:ispeed=38400:ospeed=38400"
 	let prevPath = os.Env("PATH")
 	let dir = "/tmp/lin_prompt_stty_" + I64ToString(time.NowNanos())
+	let dir2 = "/tmp/lin_prompt_stty_fallback_" + I64ToString(time.NowNanos())
 	let logPath = dir + "/log.txt"
 	let sttyPath = dir + "/stty"
+	let logPath2 = dir2 + "/log.txt"
+	let sttyPath2 = dir2 + "/stty"
 	_ = fs.EnsureDir(dir)
-	let script = "#!/bin/sh\nprintf '%s\\\\n' \"$*\" >> \"" + logPath + "\"\nexit 0\n"
+	_ = fs.EnsureDir(dir2)
+	defer {
+		RestoreTerminalMode()
+		_ = os.SetEnv("PATH", prevPath)
+		_ = fs.RemoveAll(dir)
+		_ = fs.RemoveAll(dir2)
+	}
+
+	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo \"" + savedState + "\"\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(sttyPath, script)
 	_ = os.RunCmd("chmod +x " + sttyPath)
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
-	defer {
-		_ = os.SetEnv("PATH", prevPath)
-		_ = fs.RemoveAll(dir)
-	}
 
 	let entered = TryEnterRawTerminalMode()
 	t.Assert(entered)
+	let logAfterEnter = fs.ReadText(logPath) ?? ""
+	// First query original state with `-g`, then switch to raw/cbreak mode.
+	t.Assert(logAfterEnter.Contains("-g\n-echo -icanon min 1 time 0 -isig\n"))
+	t.Assert(!logAfterEnter.Contains("echo icanon"))
+
 	RestoreTerminalMode()
 	let log = fs.ReadText(logPath) ?? ""
-	t.Assert(log.Contains("-echo"))
-	t.Assert(log.Contains("-icanon"))
-	t.Assert(log.Contains("-isig"))
-	t.Assert(log.Contains("min"))
-	t.Assert(log.Contains("echo"))
-	t.Assert(log.Contains("icanon"))
-	t.Assert(log.Contains("isig"))
-	// Enter sequence comes before restore sequence
+	// Restore must pass the exact saved state as a single argument, with no hardcoded reset.
+	t.Assert(log.Contains("-isig\n" + savedState + "\n"))
+	t.Assert(!log.Contains("echo icanon"))
 	let enterPos = log.IndexOf("-icanon")
-	let restorePos = log.IndexOf("echo icanon")
+	let restorePos = log.IndexOf(savedState)
 	t.Assert(enterPos >= 0)
 	t.Assert(restorePos > enterPos)
+
+	// Saved state is consumed by restore; a subsequent restore falls back to cooked defaults.
+	RestoreTerminalMode()
+	let logAfterFallbackRestore = fs.ReadText(logPath) ?? ""
+	t.Assert(logAfterFallbackRestore.Contains("\necho icanon isig\n"))
+
+	// When `stty -g` fails (e.g. non-TTY), entering still works and restore falls back safely.
+	let fallbackScript = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath2 + "\"\n" + "if [ \"$1\" = \"-g\" ]; then exit 1; fi\n" + "exit 0\n"
+	_ = fs.WriteText(sttyPath2, fallbackScript)
+	_ = os.RunCmd("chmod +x " + sttyPath2)
+	_ = os.SetEnv("PATH", dir2 + ":" + prevPath)
+
+	let enteredFallback = TryEnterRawTerminalMode()
+	t.Assert(enteredFallback)
+	RestoreTerminalMode()
+	let logFallback = fs.ReadText(logPath2) ?? ""
+	t.Assert(logFallback.Contains("-g\n-echo -icanon min 1 time 0 -isig\n"))
+	t.Assert(logFallback.Contains("\necho icanon isig\n"))
+	t.Assert(!logFallback.Contains(savedState))
 }
