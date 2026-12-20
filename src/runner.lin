@@ -1,0 +1,310 @@
+//! Pure `std.io.Reader` / `std.io.Writer` streaming runner for interactive prompts.
+
+import std.io
+
+fun WriteFrame[W](var writer: W, prevLines: I64, content: String) -> I64 ! PromptError where W: io.Writer {
+	let frame = RenderFrame(prevLines, content)
+	match io.WriteString(var writer, frame) {
+		.Ok(_) => .Ok(CountLines(content))
+		.Err(e) => .Err(PromptError.Io(e.ToString()))
+	}
+}
+
+fun WriteFinalFrame[W](var writer: W, prevLines: I64, content: String) -> Unit ! PromptError where W: io.Writer {
+	let frame = RenderFrame(prevLines, content) + "\n"
+	match io.WriteString(var writer, frame) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(PromptError.Io(e.ToString()))
+	}
+}
+
+fun ReadNextChunk[R](var reader: R, buf: List[U8]) -> I64 ! PromptError where R: io.Reader {
+	buf.Clear()
+	match reader.Read(buf, 64) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(PromptError.Io(e.ToString()))
+	}
+}
+
+def Input {
+	/// Runs this `Input` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+	pub fun Run[R, W](var self, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
+		var dec = KeyDecoder.New()
+		let buf: List[U8] = []
+		var prevLines = try WriteFrame(var writer, 0, self.Render())
+
+		for self.Status() == .Active {
+			let n = try ReadNextChunk(var reader, buf)
+			let events = if n == 0 {
+				dec.Flush()
+			} else {
+				let evs: List[KeyEvent] = []
+				var i: I64 = 0
+				for i < n {
+					let chunk = dec.FeedByte(buf[i])
+					var j: I64 = 0
+					for j < chunk.Len() {
+						evs.Push(chunk[j])
+						j += 1
+					}
+					i += 1
+				}
+				evs
+			}
+			var k: I64 = 0
+			for k < events.Len() {
+				let st = self.HandleKey(events[k])
+				if st != .Active { break }
+				k += 1
+			}
+			if self.Status() != .Active || n == 0 {
+				try WriteFinalFrame(var writer, prevLines, self.Render())
+				break
+			}
+			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+		}
+		self.Result()
+	}
+}
+
+/// Runs an `Input` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+pub fun RunInput[R, W](var p: Input, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
+	p.Run(var reader, var writer)
+}
+
+def Password {
+	/// Runs this `Password` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+	pub fun Run[R, W](var self, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
+		var dec = KeyDecoder.New()
+		let buf: List[U8] = []
+		var prevLines = try WriteFrame(var writer, 0, self.Render())
+
+		for self.Status() == .Active {
+			let n = try ReadNextChunk(var reader, buf)
+			let events = if n == 0 {
+				dec.Flush()
+			} else {
+				let evs: List[KeyEvent] = []
+				var i: I64 = 0
+				for i < n {
+					let chunk = dec.FeedByte(buf[i])
+					var j: I64 = 0
+					for j < chunk.Len() {
+						evs.Push(chunk[j])
+						j += 1
+					}
+					i += 1
+				}
+				evs
+			}
+			var k: I64 = 0
+			for k < events.Len() {
+				let st = self.HandleKey(events[k])
+				if st != .Active { break }
+				k += 1
+			}
+			if self.Status() != .Active || n == 0 {
+				try WriteFinalFrame(var writer, prevLines, self.Render())
+				break
+			}
+			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+		}
+		self.Result()
+	}
+}
+
+/// Runs a `Password` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+pub fun RunPassword[R, W](var p: Password, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
+	p.Run(var reader, var writer)
+}
+
+def Confirm {
+	/// Runs this `Confirm` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+	pub fun Run[R, W](var self, var reader: R, var writer: W) -> Bool ! PromptError where R: io.Reader, W: io.Writer {
+		var dec = KeyDecoder.New()
+		let buf: List[U8] = []
+		var prevLines = try WriteFrame(var writer, 0, self.Render())
+
+		for self.Status() == .Active {
+			let n = try ReadNextChunk(var reader, buf)
+			let events = if n == 0 {
+				dec.Flush()
+			} else {
+				let evs: List[KeyEvent] = []
+				var i: I64 = 0
+				for i < n {
+					let chunk = dec.FeedByte(buf[i])
+					var j: I64 = 0
+					for j < chunk.Len() {
+						evs.Push(chunk[j])
+						j += 1
+					}
+					i += 1
+				}
+				evs
+			}
+			var k: I64 = 0
+			for k < events.Len() {
+				let st = self.HandleKey(events[k])
+				if st != .Active { break }
+				k += 1
+			}
+			if self.Status() != .Active || n == 0 {
+				try WriteFinalFrame(var writer, prevLines, self.Render())
+				break
+			}
+			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+		}
+		self.Result()
+	}
+}
+
+/// Runs a `Confirm` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+pub fun RunConfirm[R, W](var p: Confirm, var reader: R, var writer: W) -> Bool ! PromptError where R: io.Reader, W: io.Writer {
+	p.Run(var reader, var writer)
+}
+
+def Select {
+	/// Runs this `Select` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+	pub fun Run[R, W](var self, var reader: R, var writer: W) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
+		if self.items.Len() == 0 {
+			return .Err(PromptError.InvalidConfig("select prompt requires at least one item"))
+		}
+		var dec = KeyDecoder.New()
+		let buf: List[U8] = []
+		var prevLines = try WriteFrame(var writer, 0, self.Render())
+
+		for self.Status() == .Active {
+			let n = try ReadNextChunk(var reader, buf)
+			let events = if n == 0 {
+				dec.Flush()
+			} else {
+				let evs: List[KeyEvent] = []
+				var i: I64 = 0
+				for i < n {
+					let chunk = dec.FeedByte(buf[i])
+					var j: I64 = 0
+					for j < chunk.Len() {
+						evs.Push(chunk[j])
+						j += 1
+					}
+					i += 1
+				}
+				evs
+			}
+			var k: I64 = 0
+			for k < events.Len() {
+				let st = self.HandleKey(events[k])
+				if st != .Active { break }
+				k += 1
+			}
+			if self.Status() != .Active || n == 0 {
+				try WriteFinalFrame(var writer, prevLines, self.Render())
+				break
+			}
+			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+		}
+		self.Result()
+	}
+}
+
+/// Runs a `Select` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+pub fun RunSelect[R, W](var p: Select, var reader: R, var writer: W) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
+	p.Run(var reader, var writer)
+}
+
+def MultiSelect {
+	/// Runs this `MultiSelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+	pub fun Run[R, W](var self, var reader: R, var writer: W) -> List[I64] ! PromptError where R: io.Reader, W: io.Writer {
+		try self.ValidateConfig()
+		var dec = KeyDecoder.New()
+		let buf: List[U8] = []
+		var prevLines = try WriteFrame(var writer, 0, self.Render())
+
+		for self.Status() == .Active {
+			let n = try ReadNextChunk(var reader, buf)
+			let events = if n == 0 {
+				dec.Flush()
+			} else {
+				let evs: List[KeyEvent] = []
+				var i: I64 = 0
+				for i < n {
+					let chunk = dec.FeedByte(buf[i])
+					var j: I64 = 0
+					for j < chunk.Len() {
+						evs.Push(chunk[j])
+						j += 1
+					}
+					i += 1
+				}
+				evs
+			}
+			var k: I64 = 0
+			for k < events.Len() {
+				let st = self.HandleKey(events[k])
+				if st != .Active { break }
+				k += 1
+			}
+			if self.Status() != .Active || n == 0 {
+				try WriteFinalFrame(var writer, prevLines, self.Render())
+				break
+			}
+			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+		}
+		self.Result()
+	}
+}
+
+/// Runs a `MultiSelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+pub fun RunMultiSelect[R, W](var p: MultiSelect, var reader: R, var writer: W) -> List[I64] ! PromptError where R: io.Reader, W: io.Writer {
+	p.Run(var reader, var writer)
+}
+
+def FuzzySelect {
+	/// Runs this `FuzzySelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+	pub fun Run[R, W](var self, var reader: R, var writer: W) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
+		if self.items.Len() == 0 {
+			return .Err(PromptError.InvalidConfig("fuzzy select prompt requires at least one item"))
+		}
+		var dec = KeyDecoder.New()
+		let buf: List[U8] = []
+		var prevLines = try WriteFrame(var writer, 0, self.Render())
+
+		for self.Status() == .Active {
+			let n = try ReadNextChunk(var reader, buf)
+			let events = if n == 0 {
+				dec.Flush()
+			} else {
+				let evs: List[KeyEvent] = []
+				var i: I64 = 0
+				for i < n {
+					let chunk = dec.FeedByte(buf[i])
+					var j: I64 = 0
+					for j < chunk.Len() {
+						evs.Push(chunk[j])
+						j += 1
+					}
+					i += 1
+				}
+				evs
+			}
+			var k: I64 = 0
+			for k < events.Len() {
+				let st = self.HandleKey(events[k])
+				if st != .Active { break }
+				k += 1
+			}
+			if self.Status() != .Active || n == 0 {
+				try WriteFinalFrame(var writer, prevLines, self.Render())
+				break
+			}
+			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+		}
+		self.Result()
+	}
+}
+
+/// Runs a `FuzzySelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+pub fun RunFuzzySelect[R, W](var p: FuzzySelect, var reader: R, var writer: W) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
+	p.Run(var reader, var writer)
+}

@@ -1,0 +1,688 @@
+//! Text `Input` and `Password` interactive prompt state machines with UTF-8 cursor editing.
+
+/// Splits a UTF-8 string into a list of individual UTF-8 codepoint strings.
+fun SplitUtf8Chars(s: String) -> List[String] {
+	let out: List[String] = []
+	let n = s.Len()
+	var i: I64 = 0
+	for i < n {
+		let b = s.ByteAt(i)
+		var clen: I64 = 1
+		if b >= 0xC2 as U8 && b <= 0xDF as U8 {
+			clen = 2
+		} else if b >= 0xE0 as U8 && b <= 0xEF as U8 {
+			clen = 3
+		} else if b >= 0xF0 as U8 && b <= 0xF4 as U8 {
+			clen = 4
+		}
+		if i + clen > n {
+			clen = n - i
+		}
+		out.Push(s.Slice(i, i + clen))
+		i += clen
+	}
+	out
+}
+
+/// Mutable UTF-8 character buffer with an editable cursor position.
+struct TextBuffer {
+	chars: List[String]
+	cursor: I64
+}
+
+def TextBuffer {
+	fun New(initial: String) -> TextBuffer {
+		let cs = SplitUtf8Chars(initial)
+		let len = cs.Len()
+		TextBuffer{ chars: cs; cursor: len }
+	}
+
+	fun Clear(var self) {
+		self.chars.Clear()
+		self.cursor = 0
+	}
+
+	fun Len(self) -> I64 {
+		self.chars.Len()
+	}
+
+	fun Text(self) -> String {
+		let sb = StringBuilder.New()
+		var i: I64 = 0
+		for i < self.chars.Len() {
+			sb.Append(self.chars[i])
+			i += 1
+		}
+		sb.Build()
+	}
+
+	fun Insert(var self, ch: String) {
+		let inserted = SplitUtf8Chars(ch)
+		if inserted.Len() == 0 { return }
+		let next: List[String] = []
+		var i: I64 = 0
+		for i < self.cursor {
+			next.Push(self.chars[i])
+			i += 1
+		}
+		var j: I64 = 0
+		for j < inserted.Len() {
+			next.Push(inserted[j])
+			j += 1
+		}
+		for i < self.chars.Len() {
+			next.Push(self.chars[i])
+			i += 1
+		}
+		self.chars = next
+		self.cursor += inserted.Len()
+	}
+
+	fun Backspace(var self) -> Bool {
+		if self.cursor <= 0 { return false }
+		let delIdx = self.cursor - 1
+		let next: List[String] = []
+		var i: I64 = 0
+		for i < self.chars.Len() {
+			if i != delIdx {
+				next.Push(self.chars[i])
+			}
+			i += 1
+		}
+		self.chars = next
+		self.cursor -= 1
+		true
+	}
+
+	fun Delete(var self) -> Bool {
+		if self.cursor >= self.chars.Len() { return false }
+		let delIdx = self.cursor
+		let next: List[String] = []
+		var i: I64 = 0
+		for i < self.chars.Len() {
+			if i != delIdx {
+				next.Push(self.chars[i])
+			}
+			i += 1
+		}
+		self.chars = next
+		true
+	}
+
+	fun MoveLeft(var self) {
+		if self.cursor > 0 {
+			self.cursor -= 1
+		}
+	}
+
+	fun MoveRight(var self) {
+		if self.cursor < self.chars.Len() {
+			self.cursor += 1
+		}
+	}
+
+	fun MoveHome(var self) {
+		self.cursor = 0
+	}
+
+	fun MoveEnd(var self) {
+		self.cursor = self.chars.Len()
+	}
+
+	fun ClearBeforeCursor(var self) {
+		if self.cursor <= 0 { return }
+		let next: List[String] = []
+		var i = self.cursor
+		for i < self.chars.Len() {
+			next.Push(self.chars[i])
+			i += 1
+		}
+		self.chars = next
+		self.cursor = 0
+	}
+
+	fun ClearAfterCursor(var self) {
+		if self.cursor >= self.chars.Len() { return }
+		let next: List[String] = []
+		var i: I64 = 0
+		for i < self.cursor {
+			next.Push(self.chars[i])
+			i += 1
+		}
+		self.chars = next
+	}
+
+	fun DeletePrevWord(var self) {
+		if self.cursor <= 0 { return }
+		var start = self.cursor
+		for start > 0 && self.chars[start - 1] == " " {
+			start -= 1
+		}
+		for start > 0 && self.chars[start - 1] != " " {
+			start -= 1
+		}
+		let next: List[String] = []
+		var i: I64 = 0
+		for i < self.chars.Len() {
+			if i < start || i >= self.cursor {
+				next.Push(self.chars[i])
+			}
+			i += 1
+		}
+		self.chars = next
+		self.cursor = start
+	}
+
+	fun HandleEditKey(var self, key: KeyEvent) -> Bool {
+		match key {
+			.Char(s) => {
+				self.Insert(s)
+				true
+			}
+			.Space => {
+				self.Insert(" ")
+				true
+			}
+			.Backspace => {
+				_ = self.Backspace()
+				true
+			}
+			.Delete => {
+				_ = self.Delete()
+				true
+			}
+			.Left => {
+				self.MoveLeft()
+				true
+			}
+			.Right => {
+				self.MoveRight()
+				true
+			}
+			.Home => {
+				self.MoveHome()
+				true
+			}
+			.CtrlA => {
+				self.MoveHome()
+				true
+			}
+			.End => {
+				self.MoveEnd()
+				true
+			}
+			.CtrlE => {
+				self.MoveEnd()
+				true
+			}
+			.CtrlU => {
+				self.ClearBeforeCursor()
+				true
+			}
+			.CtrlK => {
+				self.ClearAfterCursor()
+				true
+			}
+			.CtrlW => {
+				self.DeletePrevWord()
+				true
+			}
+			_ => false
+		}
+	}
+}
+
+/// Single-line text input prompt with default value, placeholder, cursor editing, and validation.
+pub struct Input {
+	message: String
+	defaultValue: ?String
+	placeholder: String
+	theme: Theme
+	validator: ?((String) -> ?String)
+	buffer: TextBuffer
+	status: PromptStatus
+	errorMsg: String
+	submittedValue: String
+}
+
+def Input {
+	/// Creates a new `Input` prompt with the given prompt `message`.
+	pub fun New(message: String) -> Input {
+		Input{
+			message: message
+			defaultValue: .None
+			placeholder: ""
+			theme: Theme.Default()
+			validator: .None
+			buffer: TextBuffer.New("")
+			status: .Active
+			errorMsg: ""
+			submittedValue: ""
+		}
+	}
+
+	/// Sets the fallback value returned when the user submits an empty input.
+
+	pub fun WithDefault(self, value: String) -> Input {
+		var next = self
+		next.defaultValue = .Some(value)
+		next
+	}
+
+	/// Sets a dimmed placeholder shown while the input buffer is empty.
+
+	pub fun WithPlaceholder(self, placeholder: String) -> Input {
+		var next = self
+		next.placeholder = placeholder
+		next
+	}
+
+	/// Pre-populates the editable text buffer with `initial`.
+
+	pub fun WithInitial(self, initial: String) -> Input {
+		var next = self
+		next.buffer = TextBuffer.New(initial)
+		next
+	}
+
+	/// Applies a custom `Theme` to this prompt.
+
+	pub fun WithTheme(self, theme: Theme) -> Input {
+		var next = self
+		next.theme = theme
+		next
+	}
+
+	/// Attaches a validation closure returning `.None` when valid or `.Some(errorMessage)` when invalid.
+
+	pub fun WithValidator(self, validator: (String) -> ?String) -> Input {
+		var next = self
+		next.validator = .Some(validator)
+		next
+	}
+
+	/// Returns the current lifecycle status.
+
+	pub fun Status(self) -> PromptStatus {
+		self.status
+	}
+
+	/// Returns the current buffer text (or submitted value once submitted).
+
+	pub fun Value(self) -> String {
+		match self.status {
+			.Submitted => self.submittedValue
+			_ => self.buffer.Text()
+		}
+	}
+
+	/// Returns the current UTF-8 character cursor position in the buffer.
+
+	pub fun Cursor(self) -> I64 {
+		self.buffer.cursor
+	}
+
+	/// Returns the active validation error message, or `""` if none.
+
+	pub fun ErrorMessage(self) -> String {
+		self.errorMsg
+	}
+
+	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+
+	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
+		if self.status != .Active { return self.status }
+		match key {
+			.Esc => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlC => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlD => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.Enter => {
+				var val = self.buffer.Text()
+				if val.Len() == 0 {
+					if let .Some(defVal) = self.defaultValue {
+						val = defVal
+					}
+				}
+				if let .Some(check) = self.validator {
+					if let .Some(err) = check(val) {
+						self.errorMsg = err
+						return .Active
+					}
+				}
+				self.errorMsg = ""
+				self.submittedValue = val
+				self.status = .Submitted
+				return .Submitted
+			}
+			_ => {
+				if self.buffer.HandleEditKey(key) {
+					self.errorMsg = ""
+				}
+				.Active
+			}
+		}
+	}
+
+	/// Renders the prompt's current visual frame.
+
+	pub fun Render(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.theme.FormatPrefix(self.status))
+		sb.Append(" ")
+		sb.Append(self.theme.FormatPrompt(self.message))
+
+		match self.status {
+			.Submitted => {
+				sb.Append(" ")
+				sb.Append(self.theme.FormatValue(self.submittedValue))
+			}
+			.Cancelled => {
+				sb.Append(" ")
+				sb.Append(self.theme.FormatHint("cancelled"))
+			}
+			.Active => {
+				if let .Some(defVal) = self.defaultValue {
+					sb.Append(" ")
+					sb.Append(self.theme.FormatHint("(" + defVal + ")"))
+				}
+				sb.Append(" ")
+				let txt = self.buffer.Text()
+				if txt.Len() == 0 && self.placeholder.Len() > 0 {
+					sb.Append(self.theme.FormatHint(self.placeholder))
+				} else {
+					sb.Append(txt)
+				}
+				if self.errorMsg.Len() > 0 {
+					sb.Append("\n")
+					sb.Append(self.theme.FormatError(self.errorMsg))
+				}
+			}
+		}
+		sb.Build()
+	}
+
+	/// Returns the submitted string, `.Err(.Cancelled)` if cancelled, or `.Err(.Eof)` if still active.
+
+	pub fun Result(self) -> String ! PromptError {
+		match self.status {
+			.Submitted => .Ok(self.submittedValue)
+			.Cancelled => .Err(PromptError.Cancelled())
+			.Active => .Err(PromptError.Eof())
+		}
+	}
+
+	/// Drives the prompt with a deterministic sequence of `KeyEvent`s.
+
+	pub fun RunWithKeys(var self, keys: List[KeyEvent]) -> String ! PromptError {
+		var i: I64 = 0
+		for i < keys.Len() {
+			let st = self.HandleKey(keys[i])
+			if st != .Active { break }
+			i += 1
+		}
+		self.Result()
+	}
+
+	/// Drives the prompt with raw VT100/UTF-8 input bytes.
+
+	pub fun RunWithBytes(var self, raw: Slice[U8]) -> String ! PromptError {
+		let keys = KeyDecoder.DecodeAll(raw)
+		self.RunWithKeys(keys)
+	}
+}
+
+/// Echo mode for `Password` prompts.
+pub enum PasswordEcho {
+	/// Renders one repeated mask glyph per entered character (default `"*"`).
+	Masked(String)
+	/// Renders nothing for entered characters.
+	Hidden
+}
+
+/// Masked or hidden password prompt with optional confirmation phase and validator.
+pub struct Password {
+	message: String
+	echoMode: PasswordEcho
+	theme: Theme
+	validator: ?((String) -> ?String)
+	confirmEnabled: Bool
+	confirmMessage: String
+	mismatchMessage: String
+	confirming: Bool
+	firstEntry: String
+	buffer: TextBuffer
+	status: PromptStatus
+	errorMsg: String
+	submittedValue: String
+}
+
+fun RepeatGlyph(glyph: String, count: I64) -> String {
+	if count <= 0 || glyph.Len() == 0 { return "" }
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < count {
+		sb.Append(glyph)
+		i += 1
+	}
+	sb.Build()
+}
+
+def Password {
+	/// Creates a new masked `Password` prompt (`*` mask by default).
+	pub fun New(message: String) -> Password {
+		Password{
+			message: message
+			echoMode: .Masked("*")
+			theme: Theme.Default()
+			validator: .None
+			confirmEnabled: false
+			confirmMessage: "Confirm password:"
+			mismatchMessage: "Passwords do not match"
+			confirming: false
+			firstEntry: ""
+			buffer: TextBuffer.New("")
+			status: .Active
+			errorMsg: ""
+			submittedValue: ""
+		}
+	}
+
+	/// Uses `mask` (e.g. `"*"` or `"•"`) for each typed character.
+
+	pub fun WithMask(self, mask: String) -> Password {
+		var next = self
+		next.echoMode = .Masked(mask)
+		next
+	}
+
+	/// Disables echo completely so password length is not revealed.
+
+	pub fun Hidden(self) -> Password {
+		var next = self
+		next.echoMode = .Hidden
+		next
+	}
+
+	/// Requires the user to re-enter the password for confirmation.
+
+	pub fun WithConfirmation(self, confirmMessage: String, mismatchMessage: String) -> Password {
+		var next = self
+		next.confirmEnabled = true
+		next.confirmMessage = confirmMessage
+		next.mismatchMessage = mismatchMessage
+		next
+	}
+
+	/// Applies a custom `Theme` to this prompt.
+
+	pub fun WithTheme(self, theme: Theme) -> Password {
+		var next = self
+		next.theme = theme
+		next
+	}
+
+	/// Attaches a validator called on the entered password before confirmation/submission.
+
+	pub fun WithValidator(self, validator: (String) -> ?String) -> Password {
+		var next = self
+		next.validator = .Some(validator)
+		next
+	}
+
+	/// Returns `true` when currently awaiting the confirmation re-entry.
+
+	pub fun IsConfirming(self) -> Bool {
+		self.confirming
+	}
+
+	/// Returns the current lifecycle status.
+
+	pub fun Status(self) -> PromptStatus {
+		self.status
+	}
+
+	/// Returns the active validation or mismatch error message.
+
+	pub fun ErrorMessage(self) -> String {
+		self.errorMsg
+	}
+
+	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+
+	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
+		if self.status != .Active { return self.status }
+		match key {
+			.Esc => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlC => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlD => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.Enter => {
+				let current = self.buffer.Text()
+				if !self.confirming {
+					if let .Some(check) = self.validator {
+						if let .Some(err) = check(current) {
+							self.errorMsg = err
+							return .Active
+						}
+					}
+					self.errorMsg = ""
+					if self.confirmEnabled {
+						self.firstEntry = current
+						self.confirming = true
+						self.buffer.Clear()
+						return .Active
+					}
+					self.submittedValue = current
+					self.status = .Submitted
+					return .Submitted
+				}
+				if current != self.firstEntry {
+					self.errorMsg = self.mismatchMessage
+					self.buffer.Clear()
+					return .Active
+				}
+				self.errorMsg = ""
+				self.submittedValue = self.firstEntry
+				self.status = .Submitted
+				return .Submitted
+			}
+			_ => {
+				if self.buffer.HandleEditKey(key) {
+					self.errorMsg = ""
+				}
+				.Active
+			}
+		}
+	}
+
+	/// Renders the prompt without ever exposing plaintext password bytes.
+
+	pub fun Render(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.theme.FormatPrefix(self.status))
+		sb.Append(" ")
+		let label = if self.confirming && self.status == .Active { self.confirmMessage } else { self.message }
+		sb.Append(self.theme.FormatPrompt(label))
+
+		match self.status {
+			.Submitted => {
+				sb.Append(" ")
+				match self.echoMode {
+					.Masked(mask) => {
+						let len = SplitUtf8Chars(self.submittedValue).Len()
+						sb.Append(self.theme.FormatHint(RepeatGlyph(mask, len)))
+					}
+					.Hidden => {
+						sb.Append(self.theme.FormatHint("[hidden]"))
+					}
+				}
+			}
+			.Cancelled => {
+				sb.Append(" ")
+				sb.Append(self.theme.FormatHint("cancelled"))
+			}
+			.Active => {
+				sb.Append(" ")
+				match self.echoMode {
+					.Masked(mask) => {
+						sb.Append(RepeatGlyph(mask, self.buffer.Len()))
+					}
+					.Hidden => {
+						sb.Append(self.theme.FormatHint("[hidden]"))
+					}
+				}
+				if self.errorMsg.Len() > 0 {
+					sb.Append("\n")
+					sb.Append(self.theme.FormatError(self.errorMsg))
+				}
+			}
+		}
+		sb.Build()
+	}
+
+	/// Returns the submitted password or a `PromptError`.
+
+	pub fun Result(self) -> String ! PromptError {
+		match self.status {
+			.Submitted => .Ok(self.submittedValue)
+			.Cancelled => .Err(PromptError.Cancelled())
+			.Active => .Err(PromptError.Eof())
+		}
+	}
+
+	/// Drives the password prompt with a deterministic sequence of `KeyEvent`s.
+
+	pub fun RunWithKeys(var self, keys: List[KeyEvent]) -> String ! PromptError {
+		var i: I64 = 0
+		for i < keys.Len() {
+			let st = self.HandleKey(keys[i])
+			if st != .Active { break }
+			i += 1
+		}
+		self.Result()
+	}
+
+	/// Drives the password prompt with raw VT100/UTF-8 input bytes.
+
+	pub fun RunWithBytes(var self, raw: Slice[U8]) -> String ! PromptError {
+		let keys = KeyDecoder.DecodeAll(raw)
+		self.RunWithKeys(keys)
+	}
+}

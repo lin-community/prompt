@@ -1,0 +1,71 @@
+//! Standard input/output convenience runners guarded by `BuildTarget.HAS_FS`.
+
+@file:When(BuildTarget.HAS_FS)
+
+import std.os
+
+def Input {
+	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> String ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def Password {
+	/// Runs this `Password` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> String ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def Confirm {
+	/// Runs this `Confirm` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> Bool ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def Select {
+	/// Runs this `Select` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> I64 ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def MultiSelect {
+	/// Runs this `MultiSelect` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> List[I64] ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def FuzzySelect {
+	/// Runs this `FuzzySelect` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> I64 ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}

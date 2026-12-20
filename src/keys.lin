@@ -1,0 +1,393 @@
+//! ANSI/VT100 escape sequence and UTF-8 key event decoder.
+
+/// Normalized terminal key event emitted by `KeyDecoder`.
+pub enum KeyEvent {
+	Char(String)
+	Enter
+	Tab
+	BackTab
+	Space
+	Backspace
+	Delete
+	Esc
+	Up
+	Down
+	Left
+	Right
+	Home
+	End
+	PageUp
+	PageDown
+	CtrlA
+	CtrlC
+	CtrlD
+	CtrlE
+	CtrlK
+	CtrlL
+	CtrlU
+	CtrlW
+	Unknown(String)
+}
+
+def KeyEvent: ToString {
+	pub fun ToString(self) -> String {
+		match self {
+			.Char(s) => "Char(" + s + ")"
+			.Enter => "Enter"
+			.Tab => "Tab"
+			.BackTab => "BackTab"
+			.Space => "Space"
+			.Backspace => "Backspace"
+			.Delete => "Delete"
+			.Esc => "Esc"
+			.Up => "Up"
+			.Down => "Down"
+			.Left => "Left"
+			.Right => "Right"
+			.Home => "Home"
+			.End => "End"
+			.PageUp => "PageUp"
+			.PageDown => "PageDown"
+			.CtrlA => "CtrlA"
+			.CtrlC => "CtrlC"
+			.CtrlD => "CtrlD"
+			.CtrlE => "CtrlE"
+			.CtrlK => "CtrlK"
+			.CtrlL => "CtrlL"
+			.CtrlU => "CtrlU"
+			.CtrlW => "CtrlW"
+			.Unknown(raw) => "Unknown(" + raw + ")"
+		}
+	}
+}
+
+/// Returns `true` if two `KeyEvent` values represent the exact same key.
+pub fun KeyEquals(a: KeyEvent, b: KeyEvent) -> Bool {
+	a.ToString() == b.ToString()
+}
+
+enum DecoderState {
+	Ground
+	EscSeen
+	Csi
+	Ss3
+	Utf8
+}
+
+/// Streaming VT100/ANSI and UTF-8 byte decoder.
+///
+/// Feed raw bytes incrementally with `FeedByte` / `FeedBytes` and call `Flush` at
+/// end-of-chunk/EOF to resolve a trailing standalone `ESC` byte.
+pub struct KeyDecoder {
+	state: DecoderState
+	buf: List[U8]
+	utf8Expected: I64
+	lastWasCr: Bool
+}
+
+fun BytesToStr(bytes: List[U8]) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < bytes.Len() {
+		sb.AppendByte(bytes[i])
+		i += 1
+	}
+	sb.Build()
+}
+
+fun Utf8ExpectedLen(lead: U8) -> I64 {
+	if lead < 0x80 as U8 { return 1 }
+	if lead >= 0xC2 as U8 && lead <= 0xDF as U8 { return 2 }
+	if lead >= 0xE0 as U8 && lead <= 0xEF as U8 { return 3 }
+	if lead >= 0xF0 as U8 && lead <= 0xF4 as U8 { return 4 }
+	1
+}
+
+fun DecodeCsiSequence(params: List[U8], finalByte: U8) -> KeyEvent {
+	// Parse first numeric parameter (before ';' if modifiers are present).
+	var firstNum: I64 = -1
+	var i: I64 = 0
+	for i < params.Len() {
+		let b = params[i]
+		if b >= b'0' && b <= b'9' {
+			if firstNum < 0 {
+				firstNum = 0
+			}
+			firstNum = firstNum * 10 + (b - b'0') as I64
+		} else {
+			break
+		}
+		i += 1
+	}
+
+	if finalByte == b'A' { return .Up }
+	if finalByte == b'B' { return .Down }
+	if finalByte == b'C' { return .Right }
+	if finalByte == b'D' { return .Left }
+	if finalByte == b'H' { return .Home }
+	if finalByte == b'F' { return .End }
+	if finalByte == b'Z' { return .BackTab }
+	if finalByte == b'~' {
+		if firstNum == 1 || firstNum == 7 { return .Home }
+		if firstNum == 3 { return .Delete }
+		if firstNum == 4 || firstNum == 8 { return .End }
+		if firstNum == 5 { return .PageUp }
+		if firstNum == 6 { return .PageDown }
+	}
+	let sb = StringBuilder.New()
+	sb.Append("CSI:")
+	var j: I64 = 0
+	for j < params.Len() {
+		sb.AppendByte(params[j])
+		j += 1
+	}
+	sb.AppendByte(finalByte)
+	.Unknown(sb.Build())
+}
+
+fun DecodeSs3Sequence(finalByte: U8) -> KeyEvent {
+	if finalByte == b'A' { return .Up }
+	if finalByte == b'B' { return .Down }
+	if finalByte == b'C' { return .Right }
+	if finalByte == b'D' { return .Left }
+	if finalByte == b'H' { return .Home }
+	if finalByte == b'F' { return .End }
+	let sb = StringBuilder.New()
+	sb.Append("SS3:")
+	sb.AppendByte(finalByte)
+	.Unknown(sb.Build())
+}
+
+def KeyDecoder {
+	/// Creates a new `KeyDecoder` in its initial ground state.
+	pub fun New() -> KeyDecoder {
+		KeyDecoder{
+			state: .Ground
+			buf: []
+			utf8Expected: 0
+			lastWasCr: false
+		}
+	}
+
+	/// Decodes a complete byte slice into key events, flushing any trailing state.
+
+	pub fun DecodeAll(bytes: Slice[U8]) -> List[KeyEvent] {
+		var dec = KeyDecoder.New()
+		let out = dec.FeedBytes(bytes)
+		let tail = dec.Flush()
+		var i: I64 = 0
+		for i < tail.Len() {
+			out.Push(tail[i])
+			i += 1
+		}
+		out
+	}
+
+	/// Decodes a raw UTF-8/ANSI string into key events.
+
+	pub fun DecodeString(raw: String) -> List[KeyEvent] {
+		KeyDecoder.DecodeAll(raw.Bytes())
+	}
+
+	/// Feeds a byte slice into the streaming decoder and returns all complete events.
+
+	pub fun FeedBytes(var self, bytes: Slice[U8]) -> List[KeyEvent] {
+		let out: List[KeyEvent] = []
+		var i: I64 = 0
+		for i < bytes.Len() {
+			let evs = self.FeedByte(bytes[i])
+			var j: I64 = 0
+			for j < evs.Len() {
+				out.Push(evs[j])
+				j += 1
+			}
+			i += 1
+		}
+		out
+	}
+
+	fun DecodeGroundByte(var self, b: U8, out: List[KeyEvent]) {
+		// Coalesce CRLF into a single Enter.
+		if b == 0x0A as U8 {
+			if self.lastWasCr {
+				self.lastWasCr = false
+				return
+			}
+			out.Push(.Enter)
+			return
+		}
+		self.lastWasCr = false
+
+		if b == 0x0D as U8 {
+			self.lastWasCr = true
+			out.Push(.Enter)
+			return
+		}
+		if b == 0x1B as U8 {
+			self.state = .EscSeen
+			self.buf.Clear()
+			return
+		}
+		if b == 0x01 as U8 {
+			out.Push(.CtrlA)
+			return
+		}
+		if b == 0x03 as U8 {
+			out.Push(.CtrlC)
+			return
+		}
+		if b == 0x04 as U8 {
+			out.Push(.CtrlD)
+			return
+		}
+		if b == 0x05 as U8 {
+			out.Push(.CtrlE)
+			return
+		}
+		if b == 0x08 as U8 || b == 0x7F as U8 {
+			out.Push(.Backspace)
+			return
+		}
+		if b == 0x09 as U8 {
+			out.Push(.Tab)
+			return
+		}
+		if b == 0x0B as U8 {
+			out.Push(.CtrlK)
+			return
+		}
+		if b == 0x0C as U8 {
+			out.Push(.CtrlL)
+			return
+		}
+		if b == 0x15 as U8 {
+			out.Push(.CtrlU)
+			return
+		}
+		if b == 0x17 as U8 {
+			out.Push(.CtrlW)
+			return
+		}
+		if b == 0x20 as U8 {
+			out.Push(.Space)
+			return
+		}
+		if b >= 0x21 as U8 && b <= 0x7E as U8 {
+			let sb = StringBuilder.New()
+			sb.AppendByte(b)
+			out.Push(.Char(sb.Build()))
+			return
+		}
+		if b >= 0xC2 as U8 && b <= 0xF4 as U8 {
+			self.state = .Utf8
+			self.buf.Clear()
+			self.buf.Push(b)
+			self.utf8Expected = Utf8ExpectedLen(b)
+			return
+		}
+		let sb = StringBuilder.New()
+		sb.Append("0x")
+		sb.AppendI64(b as I64)
+		out.Push(.Unknown(sb.Build()))
+	}
+
+	/// Feeds a single byte into the decoder and returns zero or more decoded `KeyEvent`s.
+
+	pub fun FeedByte(var self, b: U8) -> List[KeyEvent] {
+		let out: List[KeyEvent] = []
+		match self.state {
+			.Ground => {
+				self.DecodeGroundByte(b, out)
+			}
+			.EscSeen => {
+				if b == b'[' {
+					self.state = .Csi
+					self.buf.Clear()
+				} else if b == b'O' {
+					self.state = .Ss3
+					self.buf.Clear()
+				} else if b == 0x1B as U8 {
+					out.Push(.Esc)
+					self.state = .EscSeen
+					self.buf.Clear()
+				} else {
+					out.Push(.Esc)
+					self.state = .Ground
+					self.DecodeGroundByte(b, out)
+				}
+			}
+			.Csi => {
+				if b >= 0x40 as U8 && b <= 0x7E as U8 {
+					out.Push(DecodeCsiSequence(self.buf, b))
+					self.buf.Clear()
+					self.state = .Ground
+				} else if b >= 0x20 as U8 && b <= 0x3F as U8 && self.buf.Len() < 32 {
+					self.buf.Push(b)
+				} else {
+					// Malformed CSI sequence: emit Esc and reset cleanly.
+					out.Push(.Esc)
+					self.buf.Clear()
+					self.state = .Ground
+					self.DecodeGroundByte(b, out)
+				}
+			}
+			.Ss3 => {
+				out.Push(DecodeSs3Sequence(b))
+				self.buf.Clear()
+				self.state = .Ground
+			}
+			.Utf8 => {
+				if b >= 0x80 as U8 && b <= 0xBF as U8 {
+					self.buf.Push(b)
+					if self.buf.Len() >= self.utf8Expected {
+						out.Push(.Char(BytesToStr(self.buf)))
+						self.buf.Clear()
+						self.utf8Expected = 0
+						self.state = .Ground
+					}
+				} else {
+					// Incomplete UTF-8 sequence interrupted by non-continuation byte.
+					out.Push(.Unknown(BytesToStr(self.buf)))
+					self.buf.Clear()
+					self.utf8Expected = 0
+					self.state = .Ground
+					self.DecodeGroundByte(b, out)
+				}
+			}
+		}
+		out
+	}
+
+	/// Flushes any pending incomplete escape or UTF-8 sequence.
+
+	pub fun Flush(var self) -> List[KeyEvent] {
+		let out: List[KeyEvent] = []
+		match self.state {
+			.Ground => {}
+			.EscSeen => {
+				out.Push(.Esc)
+				self.state = .Ground
+			}
+			.Csi => {
+				out.Push(.Esc)
+				self.buf.Clear()
+				self.state = .Ground
+			}
+			.Ss3 => {
+				out.Push(.Esc)
+				self.buf.Clear()
+				self.state = .Ground
+			}
+			.Utf8 => {
+				if self.buf.Len() > 0 {
+					out.Push(.Unknown(BytesToStr(self.buf)))
+					self.buf.Clear()
+				}
+				self.utf8Expected = 0
+				self.state = .Ground
+			}
+		}
+		self.lastWasCr = false
+		out
+	}
+}

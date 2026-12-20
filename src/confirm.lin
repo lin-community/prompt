@@ -1,0 +1,194 @@
+//! Boolean confirmation (`Y/n`, `y/N`) prompt state machine.
+
+/// Interactive Yes/No confirmation prompt.
+pub struct Confirm {
+	message: String
+	defaultValue: Bool
+	currentValue: ?Bool
+	instantConfirm: Bool
+	theme: Theme
+	status: PromptStatus
+	submittedValue: Bool
+}
+
+def Confirm {
+	/// Creates a new `Confirm` prompt defaulting to `false` (`y/N`).
+	pub fun New(message: String) -> Confirm {
+		Confirm{
+			message: message
+			defaultValue: false
+			currentValue: .None
+			instantConfirm: false
+			theme: Theme.Default()
+			status: .Active
+			submittedValue: false
+		}
+	}
+
+	/// Sets the default answer returned when the user presses `Enter` directly.
+	/// `true` displays `(Y/n)`, `false` displays `(y/N)`.
+
+	pub fun WithDefault(self, value: Bool) -> Confirm {
+		var next = self
+		next.defaultValue = value
+		next
+	}
+
+	/// When enabled, pressing `y`/`Y` or `n`/`N` submits immediately without requiring `Enter`.
+
+	pub fun WithInstantConfirm(self, enabled: Bool) -> Confirm {
+		var next = self
+		next.instantConfirm = enabled
+		next
+	}
+
+	/// Applies a custom `Theme` to this prompt.
+
+	pub fun WithTheme(self, theme: Theme) -> Confirm {
+		var next = self
+		next.theme = theme
+		next
+	}
+
+	/// Returns the current lifecycle status.
+
+	pub fun Status(self) -> PromptStatus {
+		self.status
+	}
+
+	/// Returns the effective boolean choice (pending selection or default).
+
+	pub fun Value(self) -> Bool {
+		match self.status {
+			.Submitted => self.submittedValue
+			_ => match self.currentValue {
+				.Some(v) => v
+				.None => self.defaultValue
+			}
+		}
+	}
+
+	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+
+	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
+		if self.status != .Active { return self.status }
+		match key {
+			.Esc => {
+				self.status = .Cancelled
+				.Cancelled
+			}
+			.CtrlC => {
+				self.status = .Cancelled
+				.Cancelled
+			}
+			.CtrlD => {
+				self.status = .Cancelled
+				.Cancelled
+			}
+			.Enter => {
+				self.submittedValue = self.Value()
+				self.status = .Submitted
+				.Submitted
+			}
+			.Char(ch) => {
+				if ch == "y" || ch == "Y" {
+					self.currentValue = .Some(true)
+					if self.instantConfirm {
+						self.submittedValue = true
+						self.status = .Submitted
+						return .Submitted
+					}
+				} else if ch == "n" || ch == "N" {
+					self.currentValue = .Some(false)
+					if self.instantConfirm {
+						self.submittedValue = false
+						self.status = .Submitted
+						return .Submitted
+					}
+				}
+				.Active
+			}
+			.Left => {
+				self.currentValue = .Some(!self.Value())
+				.Active
+			}
+			.Right => {
+				self.currentValue = .Some(!self.Value())
+				.Active
+			}
+			.Tab => {
+				self.currentValue = .Some(!self.Value())
+				.Active
+			}
+			.Space => {
+				self.currentValue = .Some(!self.Value())
+				.Active
+			}
+			.Backspace => {
+				self.currentValue = .None
+				.Active
+			}
+			_ => .Active
+		}
+	}
+
+	/// Renders the confirmation prompt line.
+
+	pub fun Render(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.theme.FormatPrefix(self.status))
+		sb.Append(" ")
+		sb.Append(self.theme.FormatPrompt(self.message))
+
+		match self.status {
+			.Submitted => {
+				sb.Append(" ")
+				let ans = if self.submittedValue { "Yes" } else { "No" }
+				sb.Append(self.theme.FormatValue(ans))
+			}
+			.Cancelled => {
+				sb.Append(" ")
+				sb.Append(self.theme.FormatHint("cancelled"))
+			}
+			.Active => {
+				let hint = if self.defaultValue { "(Y/n)" } else { "(y/N)" }
+				sb.Append(" ")
+				sb.Append(self.theme.FormatHint(hint))
+				if let .Some(v) = self.currentValue {
+					sb.Append(" ")
+					sb.Append(if v { "Yes" } else { "No" })
+				}
+			}
+		}
+		sb.Build()
+	}
+
+	/// Returns the confirmed boolean value or a `PromptError`.
+
+	pub fun Result(self) -> Bool ! PromptError {
+		match self.status {
+			.Submitted => .Ok(self.submittedValue)
+			.Cancelled => .Err(PromptError.Cancelled())
+			.Active => .Err(PromptError.Eof())
+		}
+	}
+
+	/// Drives the prompt with a deterministic sequence of `KeyEvent`s.
+
+	pub fun RunWithKeys(var self, keys: List[KeyEvent]) -> Bool ! PromptError {
+		var i: I64 = 0
+		for i < keys.Len() {
+			let st = self.HandleKey(keys[i])
+			if st != .Active { break }
+			i += 1
+		}
+		self.Result()
+	}
+
+	/// Drives the prompt with raw VT100/UTF-8 input bytes.
+
+	pub fun RunWithBytes(var self, raw: Slice[U8]) -> Bool ! PromptError {
+		let keys = KeyDecoder.DecodeAll(raw)
+		self.RunWithKeys(keys)
+	}
+}

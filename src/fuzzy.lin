@@ -1,0 +1,538 @@
+//! Fuzzy subsequence/substring matcher and interactive `FuzzySelect` prompt state machine.
+
+/// Scored fuzzy match for a single candidate item, including matched character indices.
+pub struct FuzzyMatch {
+	pub itemIndex: I64
+	pub score: I64
+	pub positions: List[I64]
+}
+
+fun FoldAsciiChar(ch: String) -> String {
+	if ch.Len() == 1 {
+		let b = ch.ByteAt(0)
+		if b >= b'A' && b <= b'Z' {
+			let sb = StringBuilder.New()
+			sb.AppendByte((b as I64 + 32) as U8)
+			return sb.Build()
+		}
+	}
+	ch
+}
+
+fun IsWordSep(ch: String) -> Bool {
+	ch == " " || ch == "-" || ch == "_" || ch == "/" || ch == "." || ch == ":"
+}
+
+fun IsAsciiUpper(ch: String) -> Bool {
+	if ch.Len() != 1 { return false }
+	let b = ch.ByteAt(0)
+	b >= b'A' && b <= b'Z'
+}
+
+fun IsAsciiLower(ch: String) -> Bool {
+	if ch.Len() != 1 { return false }
+	let b = ch.ByteAt(0)
+	b >= b'a' && b <= b'z'
+}
+
+/// Computes a fuzzy match score and matched UTF-8 character positions for `query` against `candidate`.
+///
+/// Prefers contiguous substrings, prefix matches, and word-boundary / camelCase starts.
+/// Returns `.None` if `query` is not a case-insensitive subsequence of `candidate`.
+pub fun FuzzyMatchScore(query: String, candidate: String, itemIndex: I64) -> ?FuzzyMatch {
+	let qChars = SplitUtf8Chars(query)
+	if qChars.Len() == 0 {
+		return .Some(FuzzyMatch{ itemIndex: itemIndex; score: 0; positions: [] })
+	}
+	let cChars = SplitUtf8Chars(candidate)
+	if qChars.Len() > cChars.Len() { return .None }
+
+	let qFold: List[String] = []
+	var i: I64 = 0
+	for i < qChars.Len() {
+		qFold.Push(FoldAsciiChar(qChars[i]))
+		i += 1
+	}
+
+	let cFold: List[String] = []
+	i = 0
+	for i < cChars.Len() {
+		cFold.Push(FoldAsciiChar(cChars[i]))
+		i += 1
+	}
+
+	// Fast path: check exact case-insensitive substring match first for highest natural score.
+	var bestSubStart: I64 = -1
+	var bestSubScore: I64 = -1000000
+	let maxStart = cFold.Len() - qFold.Len()
+	var s: I64 = 0
+	for s <= maxStart {
+		var ok = true
+		var k: I64 = 0
+		for k < qFold.Len() {
+			if cFold[s + k] != qFold[k] {
+				ok = false
+				break
+			}
+			k += 1
+		}
+		if ok {
+			var sc: I64 = 100 + qFold.Len() * 16
+			if s == 0 {
+				sc += 40
+			} else if IsWordSep(cChars[s - 1]) || IsAsciiLower(cChars[s - 1]) && IsAsciiUpper(cChars[s]) {
+				sc += 25
+			}
+			sc -= s * 2
+			sc -= cFold.Len() - qFold.Len()
+			if sc > bestSubScore {
+				bestSubScore = sc
+				bestSubStart = s
+			}
+		}
+		s += 1
+	}
+
+	if bestSubStart >= 0 {
+		let pos: List[I64] = []
+		var k: I64 = 0
+		for k < qFold.Len() {
+			pos.Push(bestSubStart + k)
+			k += 1
+		}
+		return .Some(FuzzyMatch{ itemIndex: itemIndex; score: bestSubScore; positions: pos })
+	}
+
+	// General subsequence match with boundary-aware lookahead.
+	let positions: List[I64] = []
+	var score: I64 = 0
+	var cIdx: I64 = 0
+	var prevMatch: I64 = -2
+	var qIdx: I64 = 0
+
+	for qIdx < qFold.Len() {
+		let target = qFold[qIdx]
+		var chosen: I64 = -1
+		var chosenBonus: I64 = -1000000
+		let remainingNeeded = qFold.Len() - qIdx - 1
+		let limit = cFold.Len() - remainingNeeded
+
+		var scan = cIdx
+		for scan < limit {
+			if cFold[scan] == target {
+				var bonus: I64 = 10
+				if scan == prevMatch + 1 {
+					bonus += 20
+				}
+				if scan == 0 {
+					bonus += 18
+				} else if IsWordSep(cChars[scan - 1]) {
+					bonus += 15
+				} else if IsAsciiLower(cChars[scan - 1]) && IsAsciiUpper(cChars[scan]) {
+					bonus += 12
+				}
+				if prevMatch >= 0 && scan > prevMatch + 1 {
+					bonus -= scan - prevMatch - 1
+				}
+				if chosen < 0 || bonus > chosenBonus {
+					chosen = scan
+					chosenBonus = bonus
+				}
+			}
+			scan += 1
+		}
+
+		if chosen < 0 { return .None }
+		positions.Push(chosen)
+		score += chosenBonus
+		prevMatch = chosen
+		cIdx = chosen + 1
+		qIdx += 1
+	}
+
+	score -= cFold.Len() - qFold.Len()
+	.Some(FuzzyMatch{ itemIndex: itemIndex; score: score; positions: positions })
+}
+
+/// Renders `text` with characters at `positions` styled via `theme.FormatMatch`.
+pub fun HighlightMatch(text: String, positions: List[I64], theme: Theme) -> String {
+	if positions.Len() == 0 { return text }
+	let chars = SplitUtf8Chars(text)
+	let sb = StringBuilder.New()
+	var posIdx: I64 = 0
+	var i: I64 = 0
+	for i < chars.Len() {
+		if posIdx < positions.Len() && positions[posIdx] == i {
+			sb.Append(theme.FormatMatch(chars[i]))
+			posIdx += 1
+		} else {
+			sb.Append(chars[i])
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun SortMatchesDesc(matches: List[FuzzyMatch]) {
+	// Stable insertion sort by score descending, then original itemIndex ascending.
+	var i: I64 = 1
+	for i < matches.Len() {
+		let key = matches[i]
+		var j = i - 1
+		for j >= 0 {
+			let cur = matches[j]
+			let shouldSwap = cur.score < key.score || cur.score == key.score && cur.itemIndex > key.itemIndex
+			if !shouldSwap { break }
+			matches[j + 1] = cur
+			j -= 1
+		}
+		matches[j + 1] = key
+		i += 1
+	}
+}
+
+/// Interactive fuzzy-filtering single-choice prompt with live highlighted matches.
+pub struct FuzzySelect {
+	message: String
+	items: List[String]
+	placeholder: String
+	query: TextBuffer
+	matches: List[FuzzyMatch]
+	cursor: I64
+	pageSize: I64
+	scrollOffset: I64
+	theme: Theme
+	status: PromptStatus
+	errorMsg: String
+	submittedIndex: I64
+}
+
+def FuzzySelect {
+	/// Creates a new `FuzzySelect` prompt over `items`.
+	pub fun New(message: String, items: List[String]) -> FuzzySelect {
+		var fs = FuzzySelect{
+			message: message
+			items: CloneStrings(items)
+			placeholder: "Type to filter..."
+			query: TextBuffer.New("")
+			matches: []
+			cursor: 0
+			pageSize: 10
+			scrollOffset: 0
+			theme: Theme.Default()
+			status: .Active
+			errorMsg: ""
+			submittedIndex: -1
+		}
+		fs.RecomputeMatches()
+		fs
+	}
+
+	/// Pre-populates the fuzzy search query and immediately filters matches.
+
+	pub fun WithInitialQuery(self, query: String) -> FuzzySelect {
+		var next = self
+		next.query = TextBuffer.New(query)
+		next.RecomputeMatches()
+		next
+	}
+
+	/// Sets the placeholder text shown when the filter query is empty.
+
+	pub fun WithPlaceholder(self, placeholder: String) -> FuzzySelect {
+		var next = self
+		next.placeholder = placeholder
+		next
+	}
+
+	/// Sets the maximum number of visible filtered items in the viewport (clamped to >= 1).
+
+	pub fun WithPageSize(self, size: I64) -> FuzzySelect {
+		var next = self
+		next.pageSize = if size <= 0 { 1 } else { size }
+		next.scrollOffset = AdjustScroll(next.cursor, next.scrollOffset, next.pageSize, next.matches.Len())
+		next
+	}
+
+	/// Applies a custom `Theme` to this prompt.
+
+	pub fun WithTheme(self, theme: Theme) -> FuzzySelect {
+		var next = self
+		next.theme = theme
+		next
+	}
+
+	/// Returns the current lifecycle status.
+
+	pub fun Status(self) -> PromptStatus {
+		self.status
+	}
+
+	/// Returns the current search query string.
+
+	pub fun Query(self) -> String {
+		self.query.Text()
+	}
+
+	/// Returns the number of currently matching items.
+
+	pub fun FilteredCount(self) -> I64 {
+		self.matches.Len()
+	}
+
+	/// Returns the original item indices of all currently matching items in ranked order.
+
+	pub fun FilteredIndices(self) -> List[I64] {
+		let out: List[I64] = []
+		var i: I64 = 0
+		for i < self.matches.Len() {
+			out.Push(self.matches[i].itemIndex)
+			i += 1
+		}
+		out
+	}
+
+	/// Returns the currently highlighted match metadata, if any item matches.
+
+	pub fun ActiveMatch(self) -> ?FuzzyMatch {
+		if self.cursor < 0 || self.cursor >= self.matches.Len() { return .None }
+		.Some(self.matches[self.cursor])
+	}
+
+	/// Returns the original index of the currently highlighted (or submitted) item.
+
+	pub fun SelectedOriginalIndex(self) -> ?I64 {
+		match self.status {
+			.Submitted => {
+				if self.submittedIndex >= 0 && self.submittedIndex < self.items.Len() {
+					.Some(self.submittedIndex)
+				} else {
+					.None
+				}
+			}
+			_ => {
+				if self.cursor >= 0 && self.cursor < self.matches.Len() {
+					.Some(self.matches[self.cursor].itemIndex)
+				} else {
+					.None
+				}
+			}
+		}
+	}
+
+	fun RecomputeMatches(var self) {
+		let q = self.query.Text()
+		let found: List[FuzzyMatch] = []
+		var i: I64 = 0
+		for i < self.items.Len() {
+			if let .Some(m) = FuzzyMatchScore(q, self.items[i], i) {
+				found.Push(m)
+			}
+			i += 1
+		}
+		if q.Len() > 0 {
+			SortMatchesDesc(found)
+		}
+		self.matches = found
+		self.cursor = 0
+		self.scrollOffset = 0
+	}
+
+	fun MoveTo(var self, idx: I64) {
+		let n = self.matches.Len()
+		if n == 0 {
+			self.cursor = 0
+			self.scrollOffset = 0
+			return
+		}
+		var clamped = idx
+		if clamped < 0 {
+			clamped = 0
+		}
+		if clamped >= n {
+			clamped = n - 1
+		}
+		self.cursor = clamped
+		self.scrollOffset = AdjustScroll(self.cursor, self.scrollOffset, self.pageSize, n)
+	}
+
+	fun MoveUp(var self) {
+		let n = self.matches.Len()
+		if n == 0 { return }
+		if self.cursor <= 0 {
+			self.MoveTo(n - 1)
+		} else {
+			self.MoveTo(self.cursor - 1)
+		}
+	}
+
+	fun MoveDown(var self) {
+		let n = self.matches.Len()
+		if n == 0 { return }
+		if self.cursor + 1 >= n {
+			self.MoveTo(0)
+		} else {
+			self.MoveTo(self.cursor + 1)
+		}
+	}
+
+	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+
+	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
+		if self.status != .Active { return self.status }
+		match key {
+			.Esc => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlC => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlD => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.Up => {
+				self.MoveUp()
+				return .Active
+			}
+			.Down => {
+				self.MoveDown()
+				return .Active
+			}
+			.PageUp => {
+				self.MoveTo(self.cursor - self.pageSize)
+				return .Active
+			}
+			.PageDown => {
+				self.MoveTo(self.cursor + self.pageSize)
+				return .Active
+			}
+			.Enter => {
+				if self.matches.Len() == 0 {
+					self.errorMsg = "No matching items"
+					return .Active
+				}
+				self.errorMsg = ""
+				self.submittedIndex = self.matches[self.cursor].itemIndex
+				self.status = .Submitted
+				return .Submitted
+			}
+			_ => {
+				let prev = self.query.Text()
+				if self.query.HandleEditKey(key) {
+					self.errorMsg = ""
+					if self.query.Text() != prev {
+						self.RecomputeMatches()
+					}
+				}
+				return .Active
+			}
+		}
+	}
+
+	/// Renders the prompt header, live filter line, and highlighted candidate viewport.
+
+	pub fun Render(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.theme.FormatPrefix(self.status))
+		sb.Append(" ")
+		sb.Append(self.theme.FormatPrompt(self.message))
+
+		match self.status {
+			.Submitted => {
+				if self.submittedIndex >= 0 && self.submittedIndex < self.items.Len() {
+					sb.Append(" ")
+					sb.Append(self.theme.FormatValue(self.items[self.submittedIndex]))
+				}
+			}
+			.Cancelled => {
+				sb.Append(" ")
+				sb.Append(self.theme.FormatHint("cancelled"))
+			}
+			.Active => {
+				sb.Append(" ")
+				let q = self.query.Text()
+				if q.Len() == 0 {
+					sb.Append(self.theme.FormatHint(self.placeholder))
+				} else {
+					sb.Append(q)
+				}
+				let n = self.matches.Len()
+				if n == 0 {
+					sb.Append("\n  ")
+					sb.Append(self.theme.FormatHint("(no matches)"))
+				} else {
+					let start = self.scrollOffset
+					let end = if start + self.pageSize < n { start + self.pageSize } else { n }
+					if start > 0 {
+						sb.Append("\n  ")
+						sb.Append(self.theme.FormatHint("↑ " + I64ToString(start) + " more"))
+					}
+					let padLen = SplitUtf8Chars(self.theme.pointer).Len()
+					var i = start
+					for i < end {
+						sb.Append("\n")
+						let m = self.matches[i]
+						let renderedLabel = HighlightMatch(self.items[m.itemIndex], m.positions, self.theme)
+						if i == self.cursor {
+							sb.Append(self.theme.FormatActive(self.theme.pointer))
+							sb.Append(" ")
+							sb.Append(renderedLabel)
+						} else {
+							sb.Append(Spaces(padLen))
+							sb.Append(" ")
+							sb.Append(renderedLabel)
+						}
+						i += 1
+					}
+					if end < n {
+						sb.Append("\n  ")
+						sb.Append(self.theme.FormatHint("↓ " + I64ToString(n - end) + " more"))
+					}
+				}
+				if self.errorMsg.Len() > 0 {
+					sb.Append("\n")
+					sb.Append(self.theme.FormatError(self.errorMsg))
+				}
+			}
+		}
+		sb.Build()
+	}
+
+	/// Returns the original index of the selected item or a `PromptError`.
+
+	pub fun Result(self) -> I64 ! PromptError {
+		if self.items.Len() == 0 {
+			return .Err(PromptError.InvalidConfig("fuzzy select prompt requires at least one item"))
+		}
+		match self.status {
+			.Submitted => .Ok(self.submittedIndex)
+			.Cancelled => .Err(PromptError.Cancelled())
+			.Active => .Err(PromptError.Eof())
+		}
+	}
+
+	/// Drives the prompt with a deterministic sequence of `KeyEvent`s.
+
+	pub fun RunWithKeys(var self, keys: List[KeyEvent]) -> I64 ! PromptError {
+		if self.items.Len() == 0 {
+			return .Err(PromptError.InvalidConfig("fuzzy select prompt requires at least one item"))
+		}
+		var i: I64 = 0
+		for i < keys.Len() {
+			let st = self.HandleKey(keys[i])
+			if st != .Active { break }
+			i += 1
+		}
+		self.Result()
+	}
+
+	/// Drives the prompt with raw VT100/UTF-8 input bytes.
+
+	pub fun RunWithBytes(var self, raw: Slice[U8]) -> I64 ! PromptError {
+		let keys = KeyDecoder.DecodeAll(raw)
+		self.RunWithKeys(keys)
+	}
+}

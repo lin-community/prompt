@@ -1,0 +1,507 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.io
+import std.testing
+
+struct ChunkedReader {
+	data: List[U8]
+	pos: I64
+	chunkSize: I64
+}
+
+def ChunkedReader {
+	fun FromString(s: String, chunkSize: I64) -> ChunkedReader {
+		let bytes: List[U8] = []
+		var i: I64 = 0
+		for i < s.Len() {
+			bytes.Push(s.ByteAt(i))
+			i += 1
+		}
+		ChunkedReader{
+			data: bytes
+			pos: 0
+			chunkSize: if chunkSize <= 0 { 1 } else { chunkSize }
+		}
+	}
+}
+
+def ChunkedReader: io.Reader {
+	pub fun Read(var self, buf: List[U8], max: I64) -> I64 ! io.IoError {
+		if max < 0 { return .Err(io.IoError.New(.InvalidInput, "negative max")) }
+		if max == 0 || self.pos >= self.data.Len() { return .Ok(0) }
+		var take = self.data.Len() - self.pos
+		if take > self.chunkSize {
+			take = self.chunkSize
+		}
+		if take > max {
+			take = max
+		}
+		var i: I64 = 0
+		for i < take {
+			buf.Push(self.data[self.pos + i])
+			i += 1
+		}
+		self.pos += take
+		.Ok(take)
+	}
+}
+
+struct CaptureWriter {
+	sb: StringBuilder
+}
+
+def CaptureWriter {
+	fun New() -> CaptureWriter {
+		CaptureWriter{ sb: StringBuilder.New() }
+	}
+
+	fun Output(self) -> String {
+		self.sb.Build()
+	}
+}
+
+def CaptureWriter: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		var i: I64 = 0
+		for i < data.Len() {
+			self.sb.AppendByte(data[i])
+			i += 1
+		}
+		.Ok(data.Len())
+	}
+}
+
+@Test
+fun TestKeyDecoderEscapesAndUtf8(t: ^testing.Test) {
+	let raw = "\x1B[A\x1B[B\x1B[C\x1B[D\x1B[H\x1B[F\x1B[5~\x1B[6~\x1B[3~\x1B[Z\r\n\t \x7F\x03\x04\x15\x17a中🚀\x1B"
+	let evs = KeyDecoder.DecodeString(raw)
+
+	let expected: List[String] = ["Up", "Down", "Right", "Left", "Home", "End", "PageUp", "PageDown", "Delete", "BackTab", "Enter", "Tab", "Space", "Backspace", "CtrlC", "CtrlD", "CtrlU", "CtrlW", "Char(a)", "Char(中)", "Char(🚀)", "Esc"]
+	t.Equal(evs.Len(), expected.Len())
+	var i: I64 = 0
+	for i < expected.Len() {
+		t.Equal(evs[i].ToString(), expected[i])
+		i += 1
+	}
+
+	// Verify SS3 and modified CSI arrows + Home/End aliases.
+	let aliases = KeyDecoder.DecodeString("\x1BOA\x1BOB\x1BOC\x1BOD\x1BOH\x1BOF\x1B[1~\x1B[4~\x1B[7~\x1B[8~\x1B[1;5A")
+	t.Equal(aliases.Len(), 11)
+	t.Equal(aliases[0].ToString(), "Up")
+	t.Equal(aliases[1].ToString(), "Down")
+	t.Equal(aliases[2].ToString(), "Right")
+	t.Equal(aliases[3].ToString(), "Left")
+	t.Equal(aliases[4].ToString(), "Home")
+	t.Equal(aliases[5].ToString(), "End")
+	t.Equal(aliases[6].ToString(), "Home")
+	t.Equal(aliases[7].ToString(), "End")
+	t.Equal(aliases[8].ToString(), "Home")
+	t.Equal(aliases[9].ToString(), "End")
+	t.Equal(aliases[10].ToString(), "Up")
+}
+
+@Test
+fun TestThemeAndAnsiHelpers(t: ^testing.Test) {
+	let defTheme = Theme.Default()
+	let styled = defTheme.Style("1;32", "ok")
+	t.Assert(styled.Contains("\x1B[1;32m"))
+	t.Equal(StripAnsi(styled), "ok")
+
+	let noColor = Theme.NoColor()
+	t.Equal(noColor.Style("1;32", "ok"), "ok")
+
+	let plain = Theme.Plain()
+	t.Equal(plain.FormatPrefix(.Submitted), "v")
+	t.Equal(plain.FormatPrefix(.Cancelled), "x")
+
+	t.Equal(CountLines(""), 0)
+	t.Equal(CountLines("one"), 1)
+	t.Equal(CountLines("""
+		one
+		two
+		three
+		"""), 3)
+	t.Equal(AnsiCursorUp(0), "")
+	t.Equal(AnsiCursorUp(3), "\x1B[3A")
+	t.Equal(AnsiClearLine(), "\x1B[2K\r")
+
+	let frame = RenderFrame(3, "hello")
+	t.Assert(frame.Contains("\x1B[2A"))
+	t.Assert(frame.Contains("\x1B[2K\r"))
+	t.Assert(frame.Contains("\x1B[0J"))
+	t.Assert(frame.Contains("hello"))
+}
+
+@Test
+fun TestInputEditingDefaultValidationAndUtf8(t: ^testing.Test) {
+	// Default value on empty Enter
+	var p1 = Input.New("Project name:").WithDefault("demo-app").WithPlaceholder("enter name").WithTheme(Theme.Plain())
+	t.Assert(p1.Render().Contains("(demo-app)"))
+	t.Assert(p1.Render().Contains("enter name"))
+	match p1.RunWithKeys([.Enter]) {
+		.Ok(v) => t.Equal(v, "demo-app")
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(p1.Render(), "v Project name: demo-app")
+
+	// Cursor movement, middle insertion, UTF-8 editing, Delete, Backspace, CtrlW, CtrlU
+	var p2 = Input.New("Greeting:").WithTheme(Theme.NoColor()).WithValidator((val: String) => {
+		if val.Len() < 3 { return Option[String].Some("too short") }
+		Option[String].None
+	})
+	let res2 = p2.RunWithKeys([.Char("a"), .Enter, .Char("b"), .Backspace, .CtrlU, .Char("你"), .Char("世"), .Left, .Char("好"), .End, .Char("界"), .Home, .Delete, .Char("你"), .Space, .Char("x"), .Char("y"), .CtrlW, .Backspace, .Enter])
+	// fails validator ("too short")
+	// removes "你" -> "好世界"
+	// restores "你好世界"
+	// removes "xy" -> "你好世界 "
+	// removes trailing space -> "你好世界"
+	match res2 {
+		.Ok(v) => t.Equal(v, "你好世界")
+		.Err(_) => t.Assert(false)
+	}
+
+	// Verify validator error appears in Render() before correction
+	var pErr = Input.New("Email:").WithTheme(Theme.Plain()).WithValidator((val: String) => {
+		if !val.Contains("@") { return Option[String].Some("must contain @") }
+		Option[String].None
+	})
+	t.Equal(pErr.HandleKey(.Char("a")).ToString(), "active")
+	t.Equal(pErr.HandleKey(.Enter).ToString(), "active")
+	t.Equal(pErr.ErrorMessage(), "must contain @")
+	t.Assert(pErr.Render().Contains("! must contain @"))
+
+	// Cancellation via CtrlC
+	var pCancel = Input.New("Token:").WithTheme(Theme.Plain())
+	match pCancel.RunWithBytes("\x03".Bytes()) {
+		.Ok(_) => t.Assert(false)
+		.Err(e) => t.Equal(e.kind.ToString(), "cancelled")
+	}
+	t.Equal(pCancel.Render(), "x Token: cancelled")
+}
+
+@Test
+fun TestPasswordMaskHiddenValidatorAndConfirm(t: ^testing.Test) {
+	var pw = Password.New("Password:").WithMask("*").WithTheme(Theme.Plain()).WithValidator((val: String) => {
+		if val.Len() < 4 { return Option[String].Some("min 4 chars") }
+		Option[String].None
+	}).WithConfirmation("Confirm password:", "Mismatch!")
+
+	// First attempt too short
+	_ = pw.HandleKey(.Char("a"))
+	_ = pw.HandleKey(.Char("b"))
+	_ = pw.HandleKey(.Enter)
+	t.Equal(pw.ErrorMessage(), "min 4 chars")
+	t.Assert(!pw.Render().Contains("ab"))
+	t.Assert(pw.Render().Contains("**"))
+
+	// Complete first password "abcd"
+	_ = pw.HandleKey(.Char("c"))
+	_ = pw.HandleKey(.Char("d"))
+	_ = pw.HandleKey(.Enter)
+	t.Assert(pw.IsConfirming())
+	t.Assert(pw.Render().Contains("Confirm password:"))
+
+	// Mismatched confirmation
+	_ = pw.HandleKey(.Char("a"))
+	_ = pw.HandleKey(.Char("b"))
+	_ = pw.HandleKey(.Char("c"))
+	_ = pw.HandleKey(.Char("x"))
+	_ = pw.HandleKey(.Enter)
+	t.Equal(pw.ErrorMessage(), "Mismatch!")
+	t.Assert(pw.IsConfirming())
+	t.Assert(!pw.Render().Contains("abcx"))
+
+	// Matching confirmation
+	match pw.RunWithBytes("abcd\r".Bytes()) {
+		.Ok(secret) => t.Equal(secret, "abcd")
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(pw.Render(), "v Password: ****")
+	t.Assert(!pw.Render().Contains("abcd"))
+
+	// Hidden mode
+	var hidden = Password.New("Secret:").Hidden().WithTheme(Theme.Plain())
+	_ = hidden.HandleKey(.Char("s"))
+	_ = hidden.HandleKey(.Char("1"))
+	t.Assert(hidden.Render().Contains("[hidden]"))
+	t.Assert(!hidden.Render().Contains("s1"))
+	match hidden.RunWithKeys([.Enter]) {
+		.Ok(secret) => t.Equal(secret, "s1")
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(hidden.Render(), "v Secret: [hidden]")
+}
+
+@Test
+fun TestConfirmDefaultsToggleAndInstant(t: ^testing.Test) {
+	var c1 = Confirm.New("Continue?").WithDefault(true).WithTheme(Theme.Plain())
+	t.Assert(c1.Render().Contains("(Y/n)"))
+	match c1.RunWithKeys([.Enter]) {
+		.Ok(v) => t.Assert(v)
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(c1.Render(), "v Continue? Yes")
+
+	var c2 = Confirm.New("Delete?").WithDefault(false).WithTheme(Theme.Plain())
+	t.Assert(c2.Render().Contains("(y/N)"))
+	match c2.RunWithKeys([.Space, .Enter]) {
+		.Ok(v) => t.Assert(v)
+		.Err(_) => t.Assert(false)
+	}
+
+	var c3 = Confirm.New("Overwrite?").WithDefault(true).WithTheme(Theme.Plain())
+	match c3.RunWithBytes("n\n".Bytes()) {
+		.Ok(v) => t.Assert(!v)
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(c3.Render(), "v Overwrite? No")
+
+	var cInstant = Confirm.New("Deploy?").WithInstantConfirm(true).WithTheme(Theme.Plain())
+	match cInstant.RunWithKeys([.Char("y")]) {
+		.Ok(v) => t.Assert(v)
+		.Err(_) => t.Assert(false)
+	}
+
+	var cCancel = Confirm.New("Abort?").WithTheme(Theme.Plain())
+	match cCancel.RunWithKeys([.Esc]) {
+		.Ok(_) => t.Assert(false)
+		.Err(e) => t.Equal(e.kind.ToString(), "cancelled")
+	}
+}
+
+@Test
+fun TestSelectNavigationPagingAndShortcuts(t: ^testing.Test) {
+	let items: List[String] = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta"]
+	var sel = Select.New("Choose Greek letter:", items).WithPageSize(3).WithTheme(Theme.Plain())
+
+	let r0 = sel.Render()
+	t.Assert(r0.Contains("> Alpha"))
+	t.Assert(r0.Contains("↓ 4 more"))
+	t.Assert(!r0.Contains("↑"))
+
+	// Move down with j, Down, PageDown
+	_ = sel.HandleKey(.Char("j")) // index 1
+	_ = sel.HandleKey(.Down) // index 2
+	_ = sel.HandleKey(.Down) // index 3 -> viewport scrolls to [1..4)
+	t.Equal(sel.Cursor(), 3)
+	t.Equal(sel.ScrollOffset(), 1)
+	let rMid = sel.Render()
+	t.Assert(rMid.Contains("↑ 1 more"))
+	t.Assert(rMid.Contains("> Delta"))
+	t.Assert(rMid.Contains("↓ 3 more"))
+
+	// Number shortcut '6' jumps to 0-based index 5 ("Zeta")
+	_ = sel.HandleKey(.Char("6"))
+	t.Equal(sel.Cursor(), 5)
+
+	// Vim 'k' moves up to index 4 ("Epsilon")
+	_ = sel.HandleKey(.Char("k"))
+	t.Equal(sel.Cursor(), 4)
+
+	match sel.RunWithKeys([.Enter]) {
+		.Ok(idx) => t.Equal(idx, 4)
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(sel.Render(), "v Choose Greek letter: Epsilon")
+
+	// Wrap-around Up from 0 goes to last item
+	var wrap = Select.New("Pick:", ["One", "Two", "Three"]).WithTheme(Theme.Plain())
+	match wrap.RunWithBytes("\x1B[A\r".Bytes()) {
+		.Ok(idx) => t.Equal(idx, 2)
+		.Err(_) => t.Assert(false)
+	}
+
+	// Empty list returns InvalidConfig
+	var empty = Select.New("Empty:", [])
+	match empty.RunWithKeys([.Enter]) {
+		.Ok(_) => t.Assert(false)
+		.Err(e) => t.Equal(e.kind.ToString(), "invalid config")
+	}
+}
+
+@Test
+fun TestMultiSelectToggleSelectAllAndMinMax(t: ^testing.Test) {
+	let items: List[String] = ["HTTP", "TLS", "Metrics", "Tracing"]
+	var ms = MultiSelect.New("Enable features:", items).WithDefaults([0]).WithMin(2).WithMax(3).WithTheme(Theme.Plain())
+
+	// Initially only HTTP (0) selected; Enter fails min=2 validation
+	t.Equal(ms.HandleKey(.Enter).ToString(), "active")
+	t.Assert(ms.ErrorMessage().Contains("at least 2"))
+	t.Assert(ms.Render().Contains("! Select at least 2"))
+
+	// Move down and toggle TLS (1) and Metrics (2)
+	_ = ms.HandleKey(.Down)
+	_ = ms.HandleKey(.Space) // select 1
+	_ = ms.HandleKey(.Down)
+	_ = ms.HandleKey(.Space) // select 2 -> now 3 selected
+	_ = ms.HandleKey(.Down)
+	_ = ms.HandleKey(.Space) // exceeds max=3
+	t.Assert(ms.ErrorMessage().Contains("at most 3"))
+	t.Equal(ms.SelectedCount(), 3)
+
+	// Submit valid selection [0, 1, 2]
+	match ms.RunWithKeys([.Enter]) {
+		.Ok(idxs) => {
+			t.Equal(idxs.Len(), 3)
+			t.Equal(idxs[0], 0)
+			t.Equal(idxs[1], 1)
+			t.Equal(idxs[2], 2)
+		}
+		.Err(_) => t.Assert(false)
+	}
+	t.Equal(ms.Render(), "v Enable features: HTTP, TLS, Metrics")
+
+	// Select-all toggle with 'a'
+	var msAll = MultiSelect.New("All:", ["A", "B", "C"]).WithTheme(Theme.Plain())
+	_ = msAll.HandleKey(.Char("a"))
+	t.Equal(msAll.SelectedCount(), 3)
+	_ = msAll.HandleKey(.Char("a"))
+	t.Equal(msAll.SelectedCount(), 0)
+	_ = msAll.HandleKey(.Char("a"))
+	match msAll.RunWithKeys([.Enter]) {
+		.Ok(idxs) => t.Equal(idxs.Len(), 3)
+		.Err(_) => t.Assert(false)
+	}
+
+	// Invalid min > max config
+	var bad = MultiSelect.New("Bad:", ["A", "B"]).WithMin(2).WithMax(1)
+	match bad.RunWithKeys([.Enter]) {
+		.Ok(_) => t.Assert(false)
+		.Err(e) => t.Equal(e.kind.ToString(), "invalid config")
+	}
+}
+
+@Test
+fun TestFuzzySelectScoringFilteringAndHighlighting(t: ^testing.Test) {
+	let items: List[String] = ["apple_pie", "banana_bread", "foo_bar", "foobar", "file_browser", "zz_f_x_b_zz"]
+
+	// Verify FuzzyMatchScore prefers exact prefix/substring over scattered subsequence
+	let mExact = FuzzyMatchScore("fb", "foo_bar", 2)
+	let mScatter = FuzzyMatchScore("fb", "zz_f_x_b_zz", 5)
+	match mExact {
+		.Some(a) => match mScatter {
+			.Some(b) => {
+				t.Assert(a.score > b.score)
+				t.Equal(a.positions.Len(), 2)
+				t.Equal(a.positions[0], 0)
+				t.Equal(a.positions[1], 4)
+			}
+			.None => t.Assert(false)
+		}
+		.None => t.Assert(false)
+	}
+
+	// Verify live filtering + ANSI match highlighting + original index return
+	var fs = FuzzySelect.New("Jump to file:", items).WithTheme(Theme.Default())
+	_ = fs.HandleKey(.Char("f"))
+	_ = fs.HandleKey(.Char("b"))
+	t.Equal(fs.Query(), "fb")
+	t.Equal(fs.FilteredCount(), 4) // foo_bar, foobar, file_browser, zz_f_x_b_zz
+
+	let rendered = fs.Render()
+	// Highlighted output contains matchStyle ANSI sequence
+	t.Assert(rendered.Contains("\x1B[1;4;33m"))
+	t.Assert(StripAnsi(rendered).Contains("foo_bar"))
+
+	// Type 'r' -> "fbr" matches file_browser (index 4) and foo_bar (index 2) and foobar (index 3)
+	_ = fs.HandleKey(.Char("r"))
+	// Navigate down to second match and submit
+	_ = fs.HandleKey(.Down)
+	let chosen = fs.SelectedOriginalIndex()
+	match fs.RunWithKeys([.Enter]) {
+		.Ok(origIdx) => match chosen {
+			.Some(expectedIdx) => t.Equal(origIdx, expectedIdx)
+			.None => t.Assert(false)
+		}
+		.Err(_) => t.Assert(false)
+	}
+
+	// No match handling + CtrlU reset
+	var fsNone = FuzzySelect.New("Search:", ["alpha", "beta"]).WithTheme(Theme.Plain())
+	_ = fsNone.HandleKey(.Char("z"))
+	_ = fsNone.HandleKey(.Char("z"))
+	t.Equal(fsNone.FilteredCount(), 0)
+	t.Equal(fsNone.HandleKey(.Enter).ToString(), "active")
+	t.Assert(fsNone.Render().Contains("(no matches)"))
+	t.Assert(fsNone.Render().Contains("! No matching items"))
+	_ = fsNone.HandleKey(.CtrlU)
+	t.Equal(fsNone.FilteredCount(), 2)
+	match fsNone.RunWithKeys([.Down, .Enter]) {
+		.Ok(idx) => t.Equal(idx, 1)
+		.Err(_) => t.Assert(false)
+	}
+}
+
+@Test
+fun TestStreamRunnersEndToEnd(t: ^testing.Test) {
+	// Test chunked 1-byte streaming across ANSI escape sequences with RunSelect
+	var sel = Select.New("Target:", ["native", "wasm32", "js"]).WithTheme(Theme.Plain())
+	var reader = ChunkedReader.FromString("\x1B[B\x1B[B\r", 1)
+	var writer = CaptureWriter.New()
+
+	match RunSelect(var sel, var reader, var writer) {
+		.Ok(idx) => t.Equal(idx, 2)
+		.Err(_) => t.Assert(false)
+	}
+	let out = writer.Output()
+	t.Assert(out.Contains("Target:"))
+	t.Assert(out.Contains("v Target: js"))
+	t.Assert(out.Contains("\x1B[2K\r"))
+
+	// Test RunInput with chunked UTF-8 input
+	var inp = Input.New("Author:").WithTheme(Theme.Plain())
+	var inReader = ChunkedReader.FromString("林语言\n", 2)
+	var inWriter = CaptureWriter.New()
+	match RunInput(var inp, var inReader, var inWriter) {
+		.Ok(val) => t.Equal(val, "林语言")
+		.Err(_) => t.Assert(false)
+	}
+	t.Assert(inWriter.Output().Contains("v Author: 林语言"))
+
+	// Test RunPassword with confirmation over chunked reader
+	var pw = Password.New("PIN:").WithTheme(Theme.Plain()).WithConfirmation("Repeat PIN:", "Nope")
+	var pwReader = ChunkedReader.FromString("1234\r1234\n", 2)
+	var pwWriter = CaptureWriter.New()
+	let pwRes = RunPassword(var pw, var pwReader, var pwWriter)
+	match pwRes {
+		.Ok(secret) => t.Equal(secret, "1234")
+		.Err(_) => t.Assert(false)
+	}
+	t.Assert(!pwWriter.Output().Contains("1234"))
+	t.Assert(pwWriter.Output().Contains("****"))
+
+	// Test RunMultiSelect and RunFuzzySelect over chunked streams
+	var ms = MultiSelect.New("Tags:", ["cli", "tui", "ffi"]).WithTheme(Theme.Plain())
+	var msReader = ChunkedReader.FromString(" \x1B[B\x1B[B \r", 1)
+	var msWriter = CaptureWriter.New()
+	let msRes = RunMultiSelect(var ms, var msReader, var msWriter)
+	match msRes {
+		.Ok(idxs) => {
+			t.Equal(idxs.Len(), 2)
+			t.Equal(idxs[0], 0)
+			t.Equal(idxs[1], 2)
+		}
+		.Err(_) => t.Assert(false)
+	}
+	t.Assert(msWriter.Output().Contains("v Tags: cli, ffi"))
+
+	var fs = FuzzySelect.New("Module:", ["std.io", "std.http", "std.json"]).WithTheme(Theme.Plain())
+	var fsReader = ChunkedReader.FromString("js\r", 1)
+	var fsWriter = CaptureWriter.New()
+	let fsRes = RunFuzzySelect(var fs, var fsReader, var fsWriter)
+	match fsRes {
+		.Ok(idx) => t.Equal(idx, 2)
+		.Err(_) => t.Assert(false)
+	}
+	t.Assert(fsWriter.Output().Contains("v Module: std.json"))
+
+	// Test RunConfirm EOF error when stream ends without Enter
+	var conf = Confirm.New("Proceed?").WithTheme(Theme.Plain())
+	var eofReader = ChunkedReader.FromString("y", 1)
+	var eofWriter = CaptureWriter.New()
+	let confRes = RunConfirm(var conf, var eofReader, var eofWriter)
+	match confRes {
+		.Ok(_) => t.Assert(false)
+		.Err(e) => t.Equal(e.kind.ToString(), "eof")
+	}
+}

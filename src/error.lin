@@ -1,0 +1,88 @@
+//! Error types and prompt lifecycle status for `prompt`.
+
+/// Classification of prompt execution failures.
+pub enum PromptErrorKind {
+	/// The user aborted the prompt (e.g., `Esc`, `Ctrl+C`, or `Ctrl+D`).
+	Cancelled
+	/// The input stream reached EOF before the prompt completed.
+	Eof
+	/// Prompt configuration was invalid (e.g., empty options list or invalid min/max bounds).
+	InvalidConfig
+	/// An underlying terminal or stream I/O operation failed.
+	IoError
+}
+
+def PromptErrorKind: ToString {
+	pub fun ToString(self) -> String {
+		match self {
+			.Cancelled => "cancelled"
+			.Eof => "eof"
+			.InvalidConfig => "invalid config"
+			.IoError => "io error"
+		}
+	}
+}
+
+/// Structured error returned by interactive prompts.
+pub struct PromptError {
+	pub kind: PromptErrorKind
+	pub message: String
+}
+
+def PromptError {
+	/// Creates a new `PromptError` with `kind` and `message`.
+	pub fun New(kind: PromptErrorKind, message: String) -> PromptError {
+		PromptError{ kind: kind; message: message }
+	}
+
+	/// Creates a `.Cancelled` prompt error.
+
+	pub fun Cancelled() -> PromptError {
+		PromptError{ kind: .Cancelled; message: "prompt cancelled" }
+	}
+
+	/// Creates an `.Eof` prompt error.
+
+	pub fun Eof() -> PromptError {
+		PromptError{ kind: .Eof; message: "unexpected end of input" }
+	}
+
+	/// Creates an `.InvalidConfig` prompt error.
+
+	pub fun InvalidConfig(message: String) -> PromptError {
+		PromptError{ kind: .InvalidConfig; message: message }
+	}
+
+	/// Creates an `.IoError` prompt error.
+
+	pub fun Io(message: String) -> PromptError {
+		PromptError{ kind: .IoError; message: message }
+	}
+}
+
+def PromptError: ToString {
+	pub fun ToString(self) -> String {
+		if self.message.Len() == 0 { return self.kind.ToString() }
+		self.message
+	}
+}
+
+/// Lifecycle state of an interactive prompt state machine.
+pub enum PromptStatus {
+	/// Waiting for additional key events.
+	Active
+	/// Completed and ready to yield a result.
+	Submitted
+	/// Aborted by user cancellation.
+	Cancelled
+}
+
+def PromptStatus: ToString {
+	pub fun ToString(self) -> String {
+		match self {
+			.Active => "active"
+			.Submitted => "submitted"
+			.Cancelled => "cancelled"
+		}
+	}
+}

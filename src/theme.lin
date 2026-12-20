@@ -1,0 +1,221 @@
+//! Visual theming and ANSI terminal rendering helpers for `prompt`.
+
+/// Customizable styling and glyph theme for interactive prompts.
+pub struct Theme {
+	pub noColor: Bool
+	pub promptPrefix: String
+	pub successPrefix: String
+	pub cancelPrefix: String
+	pub errorPrefix: String
+	pub pointer: String
+	pub checked: String
+	pub unchecked: String
+	pub maskChar: String
+	pub prefixStyle: String
+	pub successStyle: String
+	pub cancelStyle: String
+	pub errorStyle: String
+	pub promptStyle: String
+	pub hintStyle: String
+	pub valueStyle: String
+	pub activeStyle: String
+	pub matchStyle: String
+}
+
+def Theme {
+	/// Returns the default colored Unicode theme.
+	pub fun Default() -> Theme {
+		Theme{
+			noColor: false
+			promptPrefix: "?"
+			successPrefix: "✔"
+			cancelPrefix: "✘"
+			errorPrefix: "!"
+			pointer: "❯"
+			checked: "◉"
+			unchecked: "◯"
+			maskChar: "*"
+			prefixStyle: "1;36"
+			successStyle: "1;32"
+			cancelStyle: "1;31"
+			errorStyle: "31"
+			promptStyle: "1"
+			hintStyle: "90"
+			valueStyle: "36"
+			activeStyle: "1;36"
+			matchStyle: "1;4;33"
+		}
+	}
+
+	/// Returns the Unicode theme with ANSI colors disabled (`noColor = true`).
+
+	pub fun NoColor() -> Theme {
+		var t = Theme.Default()
+		t.noColor = true
+		t
+	}
+
+	/// Returns a plain ASCII theme with ANSI colors disabled, ideal for logs and simple terminals.
+
+	pub fun Plain() -> Theme {
+		Theme{
+			noColor: true
+			promptPrefix: "?"
+			successPrefix: "v"
+			cancelPrefix: "x"
+			errorPrefix: "!"
+			pointer: ">"
+			checked: "[x]"
+			unchecked: "[ ]"
+			maskChar: "*"
+			prefixStyle: ""
+			successStyle: ""
+			cancelStyle: ""
+			errorStyle: ""
+			promptStyle: ""
+			hintStyle: ""
+			valueStyle: ""
+			activeStyle: ""
+			matchStyle: ""
+		}
+	}
+
+	/// Returns a copy of this theme with `noColor` toggled.
+
+	pub fun WithNoColor(self, enabled: Bool) -> Theme {
+		var t = self
+		t.noColor = enabled
+		t
+	}
+
+	/// Applies ANSI SGR style `code` to `text` unless `noColor` is set or `code` is empty.
+
+	pub fun Style(self, code: String, text: String) -> String {
+		if self.noColor || code.Len() == 0 || text.Len() == 0 { return text }
+		"\x1B[" + code + "m" + text + "\x1B[0m"
+	}
+
+	pub fun FormatPrefix(self, status: PromptStatus) -> String {
+		match status {
+			.Active => self.Style(self.prefixStyle, self.promptPrefix)
+			.Submitted => self.Style(self.successStyle, self.successPrefix)
+			.Cancelled => self.Style(self.cancelStyle, self.cancelPrefix)
+		}
+	}
+
+	pub fun FormatPrompt(self, text: String) -> String {
+		self.Style(self.promptStyle, text)
+	}
+
+	pub fun FormatHint(self, text: String) -> String {
+		self.Style(self.hintStyle, text)
+	}
+
+	pub fun FormatValue(self, text: String) -> String {
+		self.Style(self.valueStyle, text)
+	}
+
+	pub fun FormatActive(self, text: String) -> String {
+		self.Style(self.activeStyle, text)
+	}
+
+	pub fun FormatError(self, message: String) -> String {
+		self.Style(self.errorStyle, self.errorPrefix + " " + message)
+	}
+
+	pub fun FormatMatch(self, text: String) -> String {
+		self.Style(self.matchStyle, text)
+	}
+}
+
+/// Returns the ANSI escape sequence to clear the current line and move to column 0.
+pub fun AnsiClearLine() -> String {
+	"\x1B[2K\r"
+}
+
+/// Returns the ANSI escape sequence to clear from the cursor to the end of the screen.
+pub fun AnsiClearToEnd() -> String {
+	"\x1B[0J"
+}
+
+/// Returns the ANSI escape sequence to move the cursor up by `n` lines (`""` if `n <= 0`).
+pub fun AnsiCursorUp(n: I64) -> String {
+	if n <= 0 { return "" }
+	"\x1B[" + I64ToString(n) + "A"
+}
+
+/// Returns the ANSI escape sequence to move the cursor down by `n` lines (`""` if `n <= 0`).
+pub fun AnsiCursorDown(n: I64) -> String {
+	if n <= 0 { return "" }
+	"\x1B[" + I64ToString(n) + "B"
+}
+
+/// Returns the ANSI escape sequence to move the cursor right by `n` columns (`""` if `n <= 0`).
+pub fun AnsiCursorRight(n: I64) -> String {
+	if n <= 0 { return "" }
+	"\x1B[" + I64ToString(n) + "C"
+}
+
+/// Returns the ANSI escape sequence to move the cursor left by `n` columns (`""` if `n <= 0`).
+pub fun AnsiCursorLeft(n: I64) -> String {
+	if n <= 0 { return "" }
+	"\x1B[" + I64ToString(n) + "D"
+}
+
+/// Returns the ANSI escape sequence to hide the terminal cursor.
+pub fun AnsiCursorHide() -> String {
+	"\x1B[?25l"
+}
+
+/// Returns the ANSI escape sequence to show the terminal cursor.
+pub fun AnsiCursorShow() -> String {
+	"\x1B[?25h"
+}
+
+/// Strips ANSI CSI escape sequences (`ESC [ ... final`) from `s`.
+pub fun StripAnsi(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		if s.ByteAt(i) == 0x1B as U8 && i + 1 < s.Len() && s.ByteAt(i + 1) == b'[' {
+			i += 2
+			for i < s.Len() {
+				let b = s.ByteAt(i)
+				i += 1
+				if b >= 0x40 as U8 && b <= 0x7E as U8 { break }
+			}
+		} else {
+			sb.AppendByte(s.ByteAt(i))
+			i += 1
+		}
+	}
+	sb.Build()
+}
+
+/// Counts the number of display lines in `rendered` (minimum `1` for non-empty strings, `0` for empty).
+pub fun CountLines(rendered: String) -> I64 {
+	if rendered.Len() == 0 { return 0 }
+	var lines: I64 = 1
+	var i: I64 = 0
+	for i < rendered.Len() {
+		if rendered.ByteAt(i) == b'\n' {
+			lines += 1
+		}
+		i += 1
+	}
+	lines
+}
+
+/// Builds an incremental terminal frame update that rewinds `prevLines` and renders `content`.
+pub fun RenderFrame(prevLines: I64, content: String) -> String {
+	let sb = StringBuilder.New()
+	if prevLines > 1 {
+		sb.Append(AnsiCursorUp(prevLines - 1))
+	}
+	if prevLines > 0 {
+		sb.Append(AnsiClearLine())
+		sb.Append(AnsiClearToEnd())
+	}
+	sb.Append(content)
+	sb.Build()
+}
