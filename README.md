@@ -20,19 +20,19 @@ Pure-Lin (`[pure]`), zero-dependency interactive CLI prompts and TUI components 
 ```lin
 import prompt
 
-fun Main() {
+pub fun Main() {
 	var name = prompt.Input.New("Project name:").WithDefault("hello-lin").WithPlaceholder("my-app").WithValidator((v: String) => {
 		if v.Len() < 2 { return Option[String].Some("Must be at least 2 characters") }
 		Option[String].None
 	})
 
 	if let .Ok(v) = name.Prompt() {
-		println("Creating " + v)
+		Println("Creating " + v)
 	}
 
 	var lang = prompt.FuzzySelect.New("Pick a target:", ["native", "wasm32", "js", "bare"])
 	if let .Ok(idx) = lang.Prompt() {
-		println("Selected index: " + I64ToString(idx))
+		Println("Selected index: " + I64ToString(idx))
 	}
 }
 ```
