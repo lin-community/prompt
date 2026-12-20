@@ -120,11 +120,7 @@ fun TestThemeAndAnsiHelpers(t: ^testing.Test) {
 
 	t.Equal(CountLines(""), 0)
 	t.Equal(CountLines("one"), 1)
-	t.Equal(CountLines("""
-		one
-		two
-		three
-		"""), 3)
+	t.Equal(CountLines("one\ntwo\nthree"), 3)
 	t.Equal(AnsiCursorUp(0), "")
 	t.Equal(AnsiCursorUp(3), "\x1B[3A")
 	t.Equal(AnsiClearLine(), "\x1B[2K\r")
