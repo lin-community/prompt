@@ -10,7 +10,7 @@ Pure-Lin (`[pure]`), zero-dependency interactive CLI prompts and TUI components 
 - **Exported `TextBuffer`**: Public UTF-8 editable buffer (`New`, `NewWithCursor`, `Cursor`, `SetCursor`, `Insert`, `Backspace`, `Delete`, `HandleEditKey`) for headless testing or custom editors; `Input` exposes `WithInitialCursor` / `WithCursor`.
 - **Six Composable Components** (headless state machines + `std.io` streaming runners + stdio `.Prompt()` helpers):
   - `Input`: default value, placeholder, initial value/cursor, UTF-8 cursor editing, validator closure.
-  - `Password`: masked (`*` or custom glyph) or hidden echo, validator closure, two-step confirmation, Unix TTY terminal echo disable/restore during `.Prompt()`.
+  - `Password`: masked (`*` or custom glyph) or hidden echo, validator closure, two-step confirmation; all `.Prompt()` runners enter Unix TTY raw/cbreak mode (`stty -echo -icanon -isig min 1 time 0`) so keys arrive immediately, restoring cooked mode via `defer` on completion, cancellation, or error.
   - `Confirm`: `(Y/n)` / `(y/N)` defaults, keyboard toggle, optional instant confirm.
   - `Select`: single choice with viewport paging, wrap-around, vim `j`/`k`, and `1`–`9` shortcuts.
   - `MultiSelect`: checkboxes, `Space` toggle, `a` select-all, viewport paging, min/max validation.

@@ -4,22 +4,57 @@
 
 import std.os
 
-/// Disables terminal echo on Unix TTYs so password keystrokes are not echoed by the terminal.
-/// Falls back to no-op when stdin is not a TTY or on unsupported platforms.
-fun TryDisableTerminalEcho() -> Bool {
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
-	os.RunCmd("stty -echo 2>/dev/null") == 0
+/// Returns the shell command used to switch a Unix TTY into raw/cbreak input mode.
+///
+/// Disables line buffering (`-icanon`), terminal echo (`-echo`), and signal-generating
+/// keys (`-isig`) so prompts receive individual key presses, ANSI escapes, and `Ctrl+C`
+/// immediately without waiting for Enter.
+pub fun RawModeEnterCommand() -> String {
+	"stty -echo -icanon min 1 time 0 -isig 2>/dev/null"
 }
 
-/// Restores terminal echo after a password prompt finishes or is cancelled.
-fun RestoreTerminalEcho() {
+/// Returns the shell command used to restore cooked terminal input mode after a prompt.
+pub fun RawModeRestoreCommand() -> String {
+	"stty echo icanon isig 2>/dev/null"
+}
+
+/// Switches a Unix TTY into raw/cbreak mode for interactive prompts.
+///
+/// Falls back to no-op (`false`) when stdin is not a TTY or on unsupported platforms.
+pub fun TryEnterRawTerminalMode() -> Bool {
+	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
+	os.RunCmd(RawModeEnterCommand()) == 0
+}
+
+/// Restores cooked terminal input mode after a prompt finishes, is cancelled, or fails.
+pub fun RestoreTerminalMode() {
 	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
-	_ = os.RunCmd("stty echo 2>/dev/null")
+	_ = os.RunCmd(RawModeRestoreCommand())
+}
+
+/// Backwards-compatible alias that switches a Unix TTY into raw mode (no echo, no line buffering).
+/// Falls back to no-op when stdin is not a TTY or on unsupported platforms.
+pub fun TryDisableTerminalEcho() -> Bool {
+	TryEnterRawTerminalMode()
+}
+
+/// Backwards-compatible alias that restores terminal echo and canonical input mode.
+pub fun RestoreTerminalEcho() {
+	RestoreTerminalMode()
 }
 
 def Input {
 	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.
+	///
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
+	/// cancellation, or error.
 	pub fun Prompt(var self) -> String ! PromptError {
+		let raw = TryEnterRawTerminalMode()
+		defer {
+			if raw {
+				RestoreTerminalMode()
+			}
+		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
 		let res = self.Run(var stdin, var stdout)
@@ -31,12 +66,13 @@ def Input {
 def Password {
 	/// Runs this `Password` prompt interactively on process `stdin` and `stdout`.
 	///
-	/// On Unix TTYs, terminal echo is disabled before reading and restored on completion or cancellation.
+	/// On Unix TTYs, terminal echo and canonical line buffering are disabled before reading
+	/// and restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> String ! PromptError {
-		let echoDisabled = TryDisableTerminalEcho()
+		let raw = TryEnterRawTerminalMode()
 		defer {
-			if echoDisabled {
-				RestoreTerminalEcho()
+			if raw {
+				RestoreTerminalMode()
 			}
 		}
 		var stdin = os.Stdin.New()
@@ -49,7 +85,16 @@ def Password {
 
 def Confirm {
 	/// Runs this `Confirm` prompt interactively on process `stdin` and `stdout`.
+	///
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
+	/// cancellation, or error.
 	pub fun Prompt(var self) -> Bool ! PromptError {
+		let raw = TryEnterRawTerminalMode()
+		defer {
+			if raw {
+				RestoreTerminalMode()
+			}
+		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
 		let res = self.Run(var stdin, var stdout)
@@ -60,7 +105,16 @@ def Confirm {
 
 def Select {
 	/// Runs this `Select` prompt interactively on process `stdin` and `stdout`.
+	///
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
+	/// cancellation, or error.
 	pub fun Prompt(var self) -> I64 ! PromptError {
+		let raw = TryEnterRawTerminalMode()
+		defer {
+			if raw {
+				RestoreTerminalMode()
+			}
+		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
 		let res = self.Run(var stdin, var stdout)
@@ -71,7 +125,16 @@ def Select {
 
 def MultiSelect {
 	/// Runs this `MultiSelect` prompt interactively on process `stdin` and `stdout`.
+	///
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
+	/// cancellation, or error.
 	pub fun Prompt(var self) -> List[I64] ! PromptError {
+		let raw = TryEnterRawTerminalMode()
+		defer {
+			if raw {
+				RestoreTerminalMode()
+			}
+		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
 		let res = self.Run(var stdin, var stdout)
@@ -82,7 +145,16 @@ def MultiSelect {
 
 def FuzzySelect {
 	/// Runs this `FuzzySelect` prompt interactively on process `stdin` and `stdout`.
+	///
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
+	/// cancellation, or error.
 	pub fun Prompt(var self) -> I64 ! PromptError {
+		let raw = TryEnterRawTerminalMode()
+		defer {
+			if raw {
+				RestoreTerminalMode()
+			}
+		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
 		let res = self.Run(var stdin, var stdout)
