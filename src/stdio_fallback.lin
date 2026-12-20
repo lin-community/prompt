@@ -1,0 +1,99 @@
+//! No-op standard input/output runners for WASI, where `std.process` (argv spawning) is unavailable.
+
+@file:When(BuildTarget.HAS_FS && BuildTarget.OS == .Wasi)
+
+import std.os
+
+/// Returns the legacy shell command string used to switch a Unix TTY into raw/cbreak mode.
+pub fun RawModeEnterCommand() -> String {
+	"stty -echo -icanon min 1 time 0 -isig 2>/dev/null"
+}
+
+/// Returns the legacy shell command string used to restore cooked terminal input mode.
+pub fun RawModeRestoreCommand() -> String {
+	"stty echo icanon isig 2>/dev/null"
+}
+
+/// Raw/cbreak terminal mode is not supported on WASI; returns `false`.
+pub fun TryEnterRawTerminalMode() -> Bool {
+	false
+}
+
+/// No-op on WASI.
+pub fun RestoreTerminalMode() {
+}
+
+/// Backwards-compatible alias; returns `false` on WASI.
+pub fun TryDisableTerminalEcho() -> Bool {
+	false
+}
+
+/// Backwards-compatible alias; no-op on WASI.
+pub fun RestoreTerminalEcho() {
+}
+
+def Input {
+	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> String ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def Password {
+	/// Runs this `Password` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> String ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def Confirm {
+	/// Runs this `Confirm` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> Bool ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def Select {
+	/// Runs this `Select` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> I64 ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def MultiSelect {
+	/// Runs this `MultiSelect` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> List[I64] ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}
+
+def FuzzySelect {
+	/// Runs this `FuzzySelect` prompt interactively on process `stdin` and `stdout`.
+	pub fun Prompt(var self) -> I64 ! PromptError {
+		var stdin = os.Stdin.New()
+		var stdout = os.Stdout.New()
+		let res = self.Run(var stdin, var stdout)
+		os.FlushStdout()
+		res
+	}
+}

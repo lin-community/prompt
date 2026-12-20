@@ -1,35 +1,136 @@
 //! Standard input/output convenience runners guarded by `BuildTarget.HAS_FS`.
 
-@file:When(BuildTarget.HAS_FS)
+@file:When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS && BuildTarget.OS != .Wasi)
 
 import std.os
+import std.process
 
-/// Returns the shell command used to switch a Unix TTY into raw/cbreak input mode.
+/// Saved original `stty -g` setting captured before entering raw/cbreak mode.
+///
+/// `std.process.Command` executes `stty` directly via argv (never through a shell),
+/// so this string is passed back verbatim as a single argument without quoting concerns.
+unsafe var gSavedTerminalMode: ?String = .None
+
+/// Returns the legacy shell command string used to switch a Unix TTY into raw/cbreak mode.
 ///
 /// Disables line buffering (`-icanon`), terminal echo (`-echo`), and signal-generating
 /// keys (`-isig`) so prompts receive individual key presses, ANSI escapes, and `Ctrl+C`
 /// immediately without waiting for Enter.
+///
+/// The runtime helpers invoke `stty` directly via argv; this string is kept for
+/// backwards compatibility and display purposes.
 pub fun RawModeEnterCommand() -> String {
 	"stty -echo -icanon min 1 time 0 -isig 2>/dev/null"
 }
 
-/// Returns the shell command used to restore cooked terminal input mode after a prompt.
+/// Returns the legacy shell command string used to restore cooked terminal input mode.
+///
+/// Used only as a fallback when the original terminal state could not be captured via
+/// `stty -g`; otherwise `RestoreTerminalMode` restores the exact saved state.
 pub fun RawModeRestoreCommand() -> String {
 	"stty echo icanon isig 2>/dev/null"
 }
 
-/// Switches a Unix TTY into raw/cbreak mode for interactive prompts.
-///
-/// Falls back to no-op (`false`) when stdin is not a TTY or on unsupported platforms.
-pub fun TryEnterRawTerminalMode() -> Bool {
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
-	os.RunCmd(RawModeEnterCommand()) == 0
+fun IsAsciiSpaceByte(b: U8) -> Bool {
+	b == 32 || b >= 9 && b <= 13
 }
 
-/// Restores cooked terminal input mode after a prompt finishes, is cancelled, or fails.
+fun TrimAsciiWhitespace(s: String) -> String {
+	var start: I64 = 0
+	var end = s.Len()
+	for start < end && IsAsciiSpaceByte(s.ByteAt(start)) {
+		start += 1
+	}
+	for end > start && IsAsciiSpaceByte(s.ByteAt(end - 1)) {
+		end -= 1
+	}
+	s.Slice(start, end)
+}
+
+fun HasSavedTerminalMode() -> Bool {
+	unsafe {
+		match gSavedTerminalMode {
+			.Some(_) => true
+			.None => false
+		}
+	}
+}
+
+fun GetSavedTerminalMode() -> ?String {
+	unsafe {
+		gSavedTerminalMode
+	}
+}
+
+fun SetSavedTerminalMode(mode: ?String) {
+	unsafe {
+		gSavedTerminalMode = mode
+	}
+}
+
+/// Runs `stty` with `args` through argv (no shell) and returns `true` on exit status 0.
+fun RunStty(args: Slice[String]) -> Bool {
+	var cmd = process.Command.New("stty")
+	cmd.Args(args)
+	match cmd.Status() {
+		.Ok(code) => code == 0
+		.Err(_) => false
+	}
+}
+
+/// Captures the current Unix TTY settings via `stty -g`, or `.None` when stdin is not a TTY.
+fun CaptureTerminalMode() -> ?String {
+	var cmd = process.Command.New("stty")
+	cmd.Arg("-g")
+	match cmd.Output() {
+		.Ok(out) => {
+			if !out.Success() { return .None }
+			let saved = TrimAsciiWhitespace(out.stdout)
+			if saved.Len() == 0 { return .None }
+			.Some(saved)
+		}
+		.Err(_) => .None
+	}
+}
+
+/// Switches a Unix TTY into raw/cbreak mode for interactive prompts.
+///
+/// Captures the original terminal settings with `stty -g` before changing them so
+/// `RestoreTerminalMode` can restore them exactly. Falls back to no-op (`false`) when
+/// stdin is not a TTY or on unsupported platforms.
+pub fun TryEnterRawTerminalMode() -> Bool {
+	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
+	var capturedNow = false
+	if !HasSavedTerminalMode() {
+		if let .Some(saved) = CaptureTerminalMode() {
+			SetSavedTerminalMode(.Some(saved))
+			capturedNow = true
+		}
+	}
+	let entered = RunStty(["-echo", "-icanon", "min", "1", "time", "0", "-isig"])
+	if !entered && capturedNow {
+		SetSavedTerminalMode(.None)
+	}
+	entered
+}
+
+/// Restores the terminal input mode after a prompt finishes, is cancelled, or fails.
+///
+/// When the original settings were captured via `stty -g`, restores that exact state.
+/// Falls back to cooked defaults (`echo icanon isig`) when no saved state exists.
 pub fun RestoreTerminalMode() {
 	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
-	_ = os.RunCmd(RawModeRestoreCommand())
+	match GetSavedTerminalMode() {
+		.Some(saved) => {
+			SetSavedTerminalMode(.None)
+			if !RunStty([saved]) {
+				_ = RunStty(["echo", "icanon", "isig"])
+			}
+		}
+		.None => {
+			_ = RunStty(["echo", "icanon", "isig"])
+		}
+	}
 }
 
 /// Backwards-compatible alias that switches a Unix TTY into raw mode (no echo, no line buffering).
@@ -38,7 +139,7 @@ pub fun TryDisableTerminalEcho() -> Bool {
 	TryEnterRawTerminalMode()
 }
 
-/// Backwards-compatible alias that restores terminal echo and canonical input mode.
+/// Backwards-compatible alias that restores terminal mode after a prompt.
 pub fun RestoreTerminalEcho() {
 	RestoreTerminalMode()
 }
@@ -46,8 +147,8 @@ pub fun RestoreTerminalEcho() {
 def Input {
 	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.
 	///
-	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
-	/// cancellation, or error.
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
+	/// terminal state is restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> String ! PromptError {
 		let raw = TryEnterRawTerminalMode()
 		defer {
@@ -67,7 +168,7 @@ def Password {
 	/// Runs this `Password` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, terminal echo and canonical line buffering are disabled before reading
-	/// and restored on completion, cancellation, or error.
+	/// and the original terminal state is restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> String ! PromptError {
 		let raw = TryEnterRawTerminalMode()
 		defer {
@@ -86,8 +187,8 @@ def Password {
 def Confirm {
 	/// Runs this `Confirm` prompt interactively on process `stdin` and `stdout`.
 	///
-	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
-	/// cancellation, or error.
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
+	/// terminal state is restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> Bool ! PromptError {
 		let raw = TryEnterRawTerminalMode()
 		defer {
@@ -106,8 +207,8 @@ def Confirm {
 def Select {
 	/// Runs this `Select` prompt interactively on process `stdin` and `stdout`.
 	///
-	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
-	/// cancellation, or error.
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
+	/// terminal state is restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> I64 ! PromptError {
 		let raw = TryEnterRawTerminalMode()
 		defer {
@@ -126,8 +227,8 @@ def Select {
 def MultiSelect {
 	/// Runs this `MultiSelect` prompt interactively on process `stdin` and `stdout`.
 	///
-	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
-	/// cancellation, or error.
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
+	/// terminal state is restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> List[I64] ! PromptError {
 		let raw = TryEnterRawTerminalMode()
 		defer {
@@ -146,8 +247,8 @@ def MultiSelect {
 def FuzzySelect {
 	/// Runs this `FuzzySelect` prompt interactively on process `stdin` and `stdout`.
 	///
-	/// On Unix TTYs, raw/cbreak input mode is entered before reading and restored on completion,
-	/// cancellation, or error.
+	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
+	/// terminal state is restored on completion, cancellation, or error.
 	pub fun Prompt(var self) -> I64 ! PromptError {
 		let raw = TryEnterRawTerminalMode()
 		defer {
