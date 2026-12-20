@@ -5,11 +5,16 @@
 import std.os
 import std.process
 
-/// Saved original `stty -g` setting captured before entering raw/cbreak mode.
+/// Saved original `stty -g` settings captured before entering raw/cbreak mode.
+/// A stack is used so nested prompts restore the previous (outer) mode exactly.
+/// Each successful `TryEnterRawTerminalMode` pushes one capture and each
+/// `RestoreTerminalMode` pops exactly one, so callers must balance every
+/// successful enter with one restore; an unbalanced enter leaves its capture
+/// pending for a later restore.
 ///
 /// `std.process.Command` executes `stty` directly via argv (never through a shell),
 /// so this string is passed back verbatim as a single argument without quoting concerns.
-unsafe var gSavedTerminalMode: ?String = .None
+unsafe var gSavedTerminalModes: List[String] = []
 
 /// Returns the legacy shell command string used to switch a Unix TTY into raw/cbreak mode.
 ///
@@ -47,24 +52,19 @@ fun TrimAsciiWhitespace(s: String) -> String {
 	s.Slice(start, end)
 }
 
-fun HasSavedTerminalMode() -> Bool {
+fun PushSavedTerminalMode(mode: String) {
 	unsafe {
-		match gSavedTerminalMode {
-			.Some(_) => true
-			.None => false
-		}
+		gSavedTerminalModes.Push(mode)
 	}
 }
 
-fun GetSavedTerminalMode() -> ?String {
+fun PopSavedTerminalMode() -> ?String {
 	unsafe {
-		gSavedTerminalMode
-	}
-}
-
-fun SetSavedTerminalMode(mode: ?String) {
-	unsafe {
-		gSavedTerminalMode = mode
+		let n = gSavedTerminalModes.Len()
+		if n == 0 { return .None }
+		let mode = gSavedTerminalModes[n - 1]
+		_ = gSavedTerminalModes.Pop()
+		.Some(mode)
 	}
 }
 
@@ -95,34 +95,35 @@ fun CaptureTerminalMode() -> ?String {
 
 /// Switches a Unix TTY into raw/cbreak mode for interactive prompts.
 ///
-/// Captures the original terminal settings with `stty -g` before changing them so
-/// `RestoreTerminalMode` can restore them exactly. Falls back to no-op (`false`) when
-/// stdin is not a TTY or on unsupported platforms.
+/// Captures the current terminal settings with `stty -g` and pushes them onto the
+/// terminal-mode stack before changing them so a matching `RestoreTerminalMode` can
+/// restore them exactly (LIFO for balanced nested prompts). If switching modes fails,
+/// the capture just pushed is popped again, leaving any outer capture intact. Falls
+/// back to no-op (`false`) when stdin is not a TTY or on unsupported platforms.
 pub fun TryEnterRawTerminalMode() -> Bool {
 	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
 	var capturedNow = false
-	if !HasSavedTerminalMode() {
-		if let .Some(saved) = CaptureTerminalMode() {
-			SetSavedTerminalMode(.Some(saved))
-			capturedNow = true
-		}
+	if let .Some(saved) = CaptureTerminalMode() {
+		PushSavedTerminalMode(saved)
+		capturedNow = true
 	}
 	let entered = RunStty(["-echo", "-icanon", "min", "1", "time", "0", "-isig"])
 	if !entered && capturedNow {
-		SetSavedTerminalMode(.None)
+		_ = PopSavedTerminalMode()
 	}
 	entered
 }
 
 /// Restores the terminal input mode after a prompt finishes, is cancelled, or fails.
 ///
-/// When the original settings were captured via `stty -g`, restores that exact state.
-/// Falls back to cooked defaults (`echo icanon isig`) when no saved state exists.
+/// Pops the most recent `stty -g` capture and restores that exact state. Falls back
+/// to cooked defaults (`echo icanon isig`) when no saved state exists or when restoring
+/// the saved state fails. Each successful `TryEnterRawTerminalMode` needs one matching
+/// call; an unbalanced repeated enter is only popped one level at a time.
 pub fun RestoreTerminalMode() {
 	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
-	match GetSavedTerminalMode() {
+	match PopSavedTerminalMode() {
 		.Some(saved) => {
-			SetSavedTerminalMode(.None)
 			if !RunStty([saved]) {
 				_ = RunStty(["echo", "icanon", "isig"])
 			}
