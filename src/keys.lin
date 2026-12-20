@@ -26,6 +26,10 @@ pub enum KeyEvent {
 	CtrlL
 	CtrlU
 	CtrlW
+	/// An Alt/Meta combination, e.g. `.Alt("x")` or `.Alt("Backspace")`.
+	Alt(String)
+	/// A bracketed paste payload delivered between `ESC[200~` and `ESC[201~`.
+	Paste(String)
 	Unknown(String)
 }
 
@@ -56,6 +60,8 @@ def KeyEvent: ToString {
 			.CtrlL => "CtrlL"
 			.CtrlU => "CtrlU"
 			.CtrlW => "CtrlW"
+			.Alt(s) => "Alt(" + s + ")"
+			.Paste(s) => "Paste(" + s + ")"
 			.Unknown(raw) => "Unknown(" + raw + ")"
 		}
 	}
@@ -72,6 +78,9 @@ enum DecoderState {
 	Csi
 	Ss3
 	Utf8
+	Paste
+	PasteEsc
+	PasteCsi
 }
 
 /// Streaming VT100/ANSI and UTF-8 byte decoder.
@@ -81,6 +90,7 @@ enum DecoderState {
 pub struct KeyDecoder {
 	state: DecoderState
 	buf: List[U8]
+	pasteBuf: List[U8]
 	utf8Expected: I64
 	lastWasCr: Bool
 }
@@ -164,6 +174,7 @@ def KeyDecoder {
 		KeyDecoder{
 			state: .Ground
 			buf: []
+			pasteBuf: []
 			utf8Expected: 0
 			lastWasCr: false
 		}
@@ -310,6 +321,18 @@ def KeyDecoder {
 					out.Push(.Esc)
 					self.state = .EscSeen
 					self.buf.Clear()
+				} else if b == 0x7F as U8 || b == 0x08 as U8 {
+					// Alt+Backspace
+					out.Push(.Alt("Backspace"))
+					self.state = .Ground
+					self.buf.Clear()
+				} else if b >= 0x20 as U8 && b <= 0x7E as U8 {
+					// Alt+<printable ASCII>
+					let sb = StringBuilder.New()
+					sb.AppendByte(b)
+					out.Push(.Alt(sb.Build()))
+					self.state = .Ground
+					self.buf.Clear()
 				} else {
 					out.Push(.Esc)
 					self.state = .Ground
@@ -318,9 +341,16 @@ def KeyDecoder {
 			}
 			.Csi => {
 				if b >= 0x40 as U8 && b <= 0x7E as U8 {
-					out.Push(DecodeCsiSequence(self.buf, b))
-					self.buf.Clear()
-					self.state = .Ground
+					if b == b'~' && self.buf.Len() == 3 && self.buf[0] == b'2' && self.buf[1] == b'0' && self.buf[2] == b'0' {
+						// Bracketed paste start: ESC[200~
+						self.buf.Clear()
+						self.pasteBuf.Clear()
+						self.state = .Paste
+					} else {
+						out.Push(DecodeCsiSequence(self.buf, b))
+						self.buf.Clear()
+						self.state = .Ground
+					}
 				} else if b >= 0x20 as U8 && b <= 0x3F as U8 && self.buf.Len() < 32 {
 					self.buf.Push(b)
 				} else {
@@ -335,6 +365,46 @@ def KeyDecoder {
 				out.Push(DecodeSs3Sequence(b))
 				self.buf.Clear()
 				self.state = .Ground
+			}
+			.Paste => {
+				if b == 0x1B as U8 {
+					self.state = .PasteEsc
+				} else {
+					self.pasteBuf.Push(b)
+				}
+			}
+			.PasteEsc => {
+				if b == b'[' {
+					self.buf.Clear()
+					self.state = .PasteCsi
+				} else {
+					self.pasteBuf.Push(0x1B as U8)
+					self.pasteBuf.Push(b)
+					self.state = .Paste
+				}
+			}
+			.PasteCsi => {
+				if b == b'~' && self.buf.Len() == 3 && self.buf[0] == b'2' && self.buf[1] == b'0' && self.buf[2] == b'1' {
+					// Bracketed paste end: ESC[201~
+					out.Push(.Paste(BytesToStr(self.pasteBuf)))
+					self.pasteBuf.Clear()
+					self.buf.Clear()
+					self.state = .Ground
+				} else if b >= 0x20 as U8 && b <= 0x3F as U8 && self.buf.Len() < 16 {
+					self.buf.Push(b)
+				} else {
+					// Not the paste-end marker: treat as literal paste bytes.
+					self.pasteBuf.Push(0x1B as U8)
+					self.pasteBuf.Push(b'[' as U8)
+					var pi: I64 = 0
+					for pi < self.buf.Len() {
+						self.pasteBuf.Push(self.buf[pi])
+						pi += 1
+					}
+					self.pasteBuf.Push(b)
+					self.buf.Clear()
+					self.state = .Paste
+				}
 			}
 			.Utf8 => {
 				if b >= 0x80 as U8 && b <= 0xBF as U8 {
@@ -384,6 +454,30 @@ def KeyDecoder {
 					self.buf.Clear()
 				}
 				self.utf8Expected = 0
+				self.state = .Ground
+			}
+			.Paste => {
+				out.Push(.Paste(BytesToStr(self.pasteBuf)))
+				self.pasteBuf.Clear()
+				self.state = .Ground
+			}
+			.PasteEsc => {
+				self.pasteBuf.Push(0x1B as U8)
+				out.Push(.Paste(BytesToStr(self.pasteBuf)))
+				self.pasteBuf.Clear()
+				self.state = .Ground
+			}
+			.PasteCsi => {
+				self.pasteBuf.Push(0x1B as U8)
+				self.pasteBuf.Push(b'[' as U8)
+				var pi: I64 = 0
+				for pi < self.buf.Len() {
+					self.pasteBuf.Push(self.buf[pi])
+					pi += 1
+				}
+				out.Push(.Paste(BytesToStr(self.pasteBuf)))
+				self.pasteBuf.Clear()
+				self.buf.Clear()
 				self.state = .Ground
 			}
 		}

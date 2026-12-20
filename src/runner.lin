@@ -2,16 +2,16 @@
 
 import std.io
 
-fun WriteFrame[W](var writer: W, prevLines: I64, content: String) -> I64 ! PromptError where W: io.Writer {
-	let frame = RenderFrame(prevLines, content)
+fun WriteScreenFrame[W](var writer: W, var screen: ScreenBuffer, content: String) -> Unit ! PromptError where W: io.Writer {
+	let frame = screen.NextFrame(content)
 	match io.WriteString(var writer, frame) {
-		.Ok(_) => .Ok(CountLines(content))
+		.Ok(_) => .Ok(.())
 		.Err(e) => .Err(PromptError.Io(e.ToString()))
 	}
 }
 
-fun WriteFinalFrame[W](var writer: W, prevLines: I64, content: String) -> Unit ! PromptError where W: io.Writer {
-	let frame = RenderFrame(prevLines, content) + "\n"
+fun WriteScreenFinalFrame[W](var writer: W, var screen: ScreenBuffer, content: String) -> Unit ! PromptError where W: io.Writer {
+	let frame = screen.NextFinalFrame(content)
 	match io.WriteString(var writer, frame) {
 		.Ok(_) => .Ok(.())
 		.Err(e) => .Err(PromptError.Io(e.ToString()))
@@ -26,31 +26,41 @@ fun ReadNextChunk[R](var reader: R, buf: List[U8]) -> I64 ! PromptError where R:
 	}
 }
 
+fun DecodeChunkEvents(var dec: KeyDecoder, buf: List[U8], n: I64) -> List[KeyEvent] {
+	let evs: List[KeyEvent] = []
+	if n == 0 {
+		let flushed = dec.Flush()
+		var j: I64 = 0
+		for j < flushed.Len() {
+			evs.Push(flushed[j])
+			j += 1
+		}
+		return evs
+	}
+	var i: I64 = 0
+	for i < n {
+		let chunk = dec.FeedByte(buf[i])
+		var j: I64 = 0
+		for j < chunk.Len() {
+			evs.Push(chunk[j])
+			j += 1
+		}
+		i += 1
+	}
+	evs
+}
+
 def Input {
 	/// Runs this `Input` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
 	pub fun Run[R, W](var self, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
-		var prevLines = try WriteFrame(var writer, 0, self.Render())
+		var screen = ScreenBuffer.New()
+		try WriteScreenFrame(var writer, var screen, self.Render())
 
 		for self.Status() == .Active {
 			let n = try ReadNextChunk(var reader, buf)
-			let events = if n == 0 {
-				dec.Flush()
-			} else {
-				let evs: List[KeyEvent] = []
-				var i: I64 = 0
-				for i < n {
-					let chunk = dec.FeedByte(buf[i])
-					var j: I64 = 0
-					for j < chunk.Len() {
-						evs.Push(chunk[j])
-						j += 1
-					}
-					i += 1
-				}
-				evs
-			}
+			let events = DecodeChunkEvents(var dec, buf, n)
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
@@ -58,10 +68,10 @@ def Input {
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
-				try WriteFinalFrame(var writer, prevLines, self.Render())
+				try WriteScreenFinalFrame(var writer, var screen, self.Render())
 				break
 			}
-			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+			try WriteScreenFrame(var writer, var screen, self.Render())
 		}
 		self.Result()
 	}
@@ -77,26 +87,12 @@ def Password {
 	pub fun Run[R, W](var self, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
-		var prevLines = try WriteFrame(var writer, 0, self.Render())
+		var screen = ScreenBuffer.New()
+		try WriteScreenFrame(var writer, var screen, self.Render())
 
 		for self.Status() == .Active {
 			let n = try ReadNextChunk(var reader, buf)
-			let events = if n == 0 {
-				dec.Flush()
-			} else {
-				let evs: List[KeyEvent] = []
-				var i: I64 = 0
-				for i < n {
-					let chunk = dec.FeedByte(buf[i])
-					var j: I64 = 0
-					for j < chunk.Len() {
-						evs.Push(chunk[j])
-						j += 1
-					}
-					i += 1
-				}
-				evs
-			}
+			let events = DecodeChunkEvents(var dec, buf, n)
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
@@ -104,10 +100,10 @@ def Password {
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
-				try WriteFinalFrame(var writer, prevLines, self.Render())
+				try WriteScreenFinalFrame(var writer, var screen, self.Render())
 				break
 			}
-			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+			try WriteScreenFrame(var writer, var screen, self.Render())
 		}
 		self.Result()
 	}
@@ -123,26 +119,12 @@ def Confirm {
 	pub fun Run[R, W](var self, var reader: R, var writer: W) -> Bool ! PromptError where R: io.Reader, W: io.Writer {
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
-		var prevLines = try WriteFrame(var writer, 0, self.Render())
+		var screen = ScreenBuffer.New()
+		try WriteScreenFrame(var writer, var screen, self.Render())
 
 		for self.Status() == .Active {
 			let n = try ReadNextChunk(var reader, buf)
-			let events = if n == 0 {
-				dec.Flush()
-			} else {
-				let evs: List[KeyEvent] = []
-				var i: I64 = 0
-				for i < n {
-					let chunk = dec.FeedByte(buf[i])
-					var j: I64 = 0
-					for j < chunk.Len() {
-						evs.Push(chunk[j])
-						j += 1
-					}
-					i += 1
-				}
-				evs
-			}
+			let events = DecodeChunkEvents(var dec, buf, n)
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
@@ -150,10 +132,10 @@ def Confirm {
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
-				try WriteFinalFrame(var writer, prevLines, self.Render())
+				try WriteScreenFinalFrame(var writer, var screen, self.Render())
 				break
 			}
-			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+			try WriteScreenFrame(var writer, var screen, self.Render())
 		}
 		self.Result()
 	}
@@ -172,26 +154,12 @@ def Select {
 		}
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
-		var prevLines = try WriteFrame(var writer, 0, self.Render())
+		var screen = ScreenBuffer.New()
+		try WriteScreenFrame(var writer, var screen, self.Render())
 
 		for self.Status() == .Active {
 			let n = try ReadNextChunk(var reader, buf)
-			let events = if n == 0 {
-				dec.Flush()
-			} else {
-				let evs: List[KeyEvent] = []
-				var i: I64 = 0
-				for i < n {
-					let chunk = dec.FeedByte(buf[i])
-					var j: I64 = 0
-					for j < chunk.Len() {
-						evs.Push(chunk[j])
-						j += 1
-					}
-					i += 1
-				}
-				evs
-			}
+			let events = DecodeChunkEvents(var dec, buf, n)
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
@@ -199,10 +167,10 @@ def Select {
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
-				try WriteFinalFrame(var writer, prevLines, self.Render())
+				try WriteScreenFinalFrame(var writer, var screen, self.Render())
 				break
 			}
-			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+			try WriteScreenFrame(var writer, var screen, self.Render())
 		}
 		self.Result()
 	}
@@ -219,26 +187,12 @@ def MultiSelect {
 		try self.ValidateConfig()
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
-		var prevLines = try WriteFrame(var writer, 0, self.Render())
+		var screen = ScreenBuffer.New()
+		try WriteScreenFrame(var writer, var screen, self.Render())
 
 		for self.Status() == .Active {
 			let n = try ReadNextChunk(var reader, buf)
-			let events = if n == 0 {
-				dec.Flush()
-			} else {
-				let evs: List[KeyEvent] = []
-				var i: I64 = 0
-				for i < n {
-					let chunk = dec.FeedByte(buf[i])
-					var j: I64 = 0
-					for j < chunk.Len() {
-						evs.Push(chunk[j])
-						j += 1
-					}
-					i += 1
-				}
-				evs
-			}
+			let events = DecodeChunkEvents(var dec, buf, n)
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
@@ -246,10 +200,10 @@ def MultiSelect {
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
-				try WriteFinalFrame(var writer, prevLines, self.Render())
+				try WriteScreenFinalFrame(var writer, var screen, self.Render())
 				break
 			}
-			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+			try WriteScreenFrame(var writer, var screen, self.Render())
 		}
 		self.Result()
 	}
@@ -268,26 +222,12 @@ def FuzzySelect {
 		}
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
-		var prevLines = try WriteFrame(var writer, 0, self.Render())
+		var screen = ScreenBuffer.New()
+		try WriteScreenFrame(var writer, var screen, self.Render())
 
 		for self.Status() == .Active {
 			let n = try ReadNextChunk(var reader, buf)
-			let events = if n == 0 {
-				dec.Flush()
-			} else {
-				let evs: List[KeyEvent] = []
-				var i: I64 = 0
-				for i < n {
-					let chunk = dec.FeedByte(buf[i])
-					var j: I64 = 0
-					for j < chunk.Len() {
-						evs.Push(chunk[j])
-						j += 1
-					}
-					i += 1
-				}
-				evs
-			}
+			let events = DecodeChunkEvents(var dec, buf, n)
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
@@ -295,10 +235,10 @@ def FuzzySelect {
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
-				try WriteFinalFrame(var writer, prevLines, self.Render())
+				try WriteScreenFinalFrame(var writer, var screen, self.Render())
 				break
 			}
-			prevLines = try WriteFrame(var writer, prevLines, self.Render())
+			try WriteScreenFrame(var writer, var screen, self.Render())
 		}
 		self.Result()
 	}

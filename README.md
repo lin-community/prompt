@@ -5,15 +5,16 @@ Pure-Lin (`[pure]`), zero-dependency interactive CLI prompts and TUI components 
 ## Features
 
 - **100% Pure Lin**: Zero external dependencies, zero `std.ffi` / `@Extern` / `@Link`.
-- **Streaming `KeyDecoder`**: Decodes ANSI/VT100 escape sequences (`Up`/`Down`/`Left`/`Right`, `Home`/`End`, `PageUp`/`PageDown`, `Delete`, `BackTab`, SS3/CSI variants), control keys (`Ctrl+A/C/D/E/K/L/U/W`, `Tab`, `Space`, `Enter`, `Esc`, `Backspace`), and multi-byte UTF-8 input.
-- **`Theme` & ANSI Renderer**: Customizable Unicode/ASCII glyphs and SGR color styles, `Theme.NoColor()` / `Theme.Plain()` presets, cursor control, line clearing, and incremental `RenderFrame` updates.
+- **Streaming `KeyDecoder`**: Decodes ANSI/VT100 escape sequences (`Up`/`Down`/`Left`/`Right`, `Home`/`End`, `PageUp`/`PageDown`, `Delete`, `BackTab`, SS3/CSI variants), control keys (`Ctrl+A/C/D/E/K/L/U/W`, `Tab`, `Space`, `Enter`, `Esc`, `Backspace`), Alt combinations (`.Alt("x")`, `.Alt("Backspace")`), bracketed paste payloads (`.Paste(text)`), and multi-byte UTF-8 input.
+- **`Theme`, Wide-Character Width & ANSI Renderer**: Customizable Unicode/ASCII glyphs and SGR color styles, `Theme.NoColor()` / `Theme.Plain()` presets, cursor control, line clearing, `DisplayWidth` / `TruncateDisplayWidth` / `TruncateDisplayWidthEllipsis` / `PadToDisplayWidth` for CJK and emoji columns, and incremental `RenderFrame` / `RenderFrameDiff` / `ScreenBuffer` updates that only redraw changed lines.
+- **Exported `TextBuffer`**: Public UTF-8 editable buffer (`New`, `NewWithCursor`, `Cursor`, `SetCursor`, `Insert`, `Backspace`, `Delete`, `HandleEditKey`) for headless testing or custom editors; `Input` exposes `WithInitialCursor` / `WithCursor`.
 - **Six Composable Components** (headless state machines + `std.io` streaming runners + stdio `.Prompt()` helpers):
-  - `Input`: default value, placeholder, initial value, UTF-8 cursor editing, validator closure.
-  - `Password`: masked (`*` or custom glyph) or hidden echo, validator closure, two-step confirmation.
+  - `Input`: default value, placeholder, initial value/cursor, UTF-8 cursor editing, validator closure.
+  - `Password`: masked (`*` or custom glyph) or hidden echo, validator closure, two-step confirmation, Unix TTY terminal echo disable/restore during `.Prompt()`.
   - `Confirm`: `(Y/n)` / `(y/N)` defaults, keyboard toggle, optional instant confirm.
   - `Select`: single choice with viewport paging, wrap-around, vim `j`/`k`, and `1`–`9` shortcuts.
   - `MultiSelect`: checkboxes, `Space` toggle, `a` select-all, viewport paging, min/max validation.
-  - `FuzzySelect`: live case-insensitive subsequence/substring scoring, ranked filtering, and matched-character highlighting.
+  - `FuzzySelect`: precompiled `FuzzyMatcher` (reused query pattern and cached item codepoints), live case-insensitive subsequence/substring scoring, `O(n log n)` ranked sorting, and matched-character highlighting.
 
 ## Quick Start
 
@@ -37,13 +38,20 @@ pub fun Main() {
 }
 ```
 
-## Headless Testing
+## Headless Testing & Benchmarks
 
 Every prompt is a pure state machine that can be driven directly with scripted `KeyEvent`s, raw ANSI byte slices, or custom `std.io.Reader` / `std.io.Writer` implementations:
 
 ```lin
 var sel = prompt.Select.New("Env:", ["dev", "staging", "prod"]).WithTheme(prompt.Theme.Plain())
 let idx = try sel.RunWithBytes("\x1B[B\r".Bytes()) // Down + Enter => 1
+```
+
+```bash
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache .
+lin bench .
 ```
 
 ## License

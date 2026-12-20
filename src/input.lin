@@ -24,29 +24,78 @@ fun SplitUtf8Chars(s: String) -> List[String] {
 	out
 }
 
+/// Replaces control characters (`\r`, `\n`, `\t`, `\0`, `ESC`) in a pasted payload with spaces/dropped bytes for single-line inputs.
+fun SanitizeSingleLinePaste(text: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	let n = text.Len()
+	for i < n {
+		let b = text.ByteAt(i)
+		if b == 0x00 as U8 || b == 0x1B as U8 {
+			i += 1
+			continue
+		}
+		if b == 0x0D as U8 || b == 0x0A as U8 || b == 0x09 as U8 {
+			sb.AppendByte(b' ' as U8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
 /// Mutable UTF-8 character buffer with an editable cursor position.
-struct TextBuffer {
+pub struct TextBuffer {
 	chars: List[String]
 	cursor: I64
 }
 
 def TextBuffer {
-	fun New(initial: String) -> TextBuffer {
+	/// Creates a new `TextBuffer` initialized with `initial` and the cursor at the end.
+	pub fun New(initial: String) -> TextBuffer {
 		let cs = SplitUtf8Chars(initial)
 		let len = cs.Len()
 		TextBuffer{ chars: cs; cursor: len }
 	}
 
-	fun Clear(var self) {
+	/// Creates a new `TextBuffer` with `initial` and cursor clamped to `[0, charLen]`.
+	pub fun NewWithCursor(initial: String, cursor: I64) -> TextBuffer {
+		var tb = TextBuffer.New(initial)
+		tb.SetCursor(cursor)
+		tb
+	}
+
+	/// Clears the buffer and resets the cursor to `0`.
+	pub fun Clear(var self) {
 		self.chars.Clear()
 		self.cursor = 0
 	}
 
-	fun Len(self) -> I64 {
+	/// Returns the number of UTF-8 characters in the buffer.
+	pub fun Len(self) -> I64 {
 		self.chars.Len()
 	}
 
-	fun Text(self) -> String {
+	/// Returns the current cursor position (0-based character index).
+	pub fun Cursor(self) -> I64 {
+		self.cursor
+	}
+
+	/// Moves the cursor to `pos`, clamped to `[0, Len()]`.
+	pub fun SetCursor(var self, pos: I64) {
+		var clamped = pos
+		if clamped < 0 {
+			clamped = 0
+		}
+		if clamped > self.chars.Len() {
+			clamped = self.chars.Len()
+		}
+		self.cursor = clamped
+	}
+
+	/// Returns the buffer contents as a `String`.
+	pub fun Text(self) -> String {
 		let sb = StringBuilder.New()
 		var i: I64 = 0
 		for i < self.chars.Len() {
@@ -56,7 +105,8 @@ def TextBuffer {
 		sb.Build()
 	}
 
-	fun Insert(var self, ch: String) {
+	/// Inserts UTF-8 string `ch` at the cursor and advances the cursor.
+	pub fun Insert(var self, ch: String) {
 		let inserted = SplitUtf8Chars(ch)
 		if inserted.Len() == 0 { return }
 		let next: List[String] = []
@@ -78,7 +128,8 @@ def TextBuffer {
 		self.cursor += inserted.Len()
 	}
 
-	fun Backspace(var self) -> Bool {
+	/// Deletes the character before the cursor, returning `true` if modified.
+	pub fun Backspace(var self) -> Bool {
 		if self.cursor <= 0 { return false }
 		let delIdx = self.cursor - 1
 		let next: List[String] = []
@@ -94,7 +145,8 @@ def TextBuffer {
 		true
 	}
 
-	fun Delete(var self) -> Bool {
+	/// Deletes the character at the cursor, returning `true` if modified.
+	pub fun Delete(var self) -> Bool {
 		if self.cursor >= self.chars.Len() { return false }
 		let delIdx = self.cursor
 		let next: List[String] = []
@@ -109,27 +161,32 @@ def TextBuffer {
 		true
 	}
 
-	fun MoveLeft(var self) {
+	/// Moves the cursor one character to the left.
+	pub fun MoveLeft(var self) {
 		if self.cursor > 0 {
 			self.cursor -= 1
 		}
 	}
 
-	fun MoveRight(var self) {
+	/// Moves the cursor one character to the right.
+	pub fun MoveRight(var self) {
 		if self.cursor < self.chars.Len() {
 			self.cursor += 1
 		}
 	}
 
-	fun MoveHome(var self) {
+	/// Moves the cursor to the start of the buffer.
+	pub fun MoveHome(var self) {
 		self.cursor = 0
 	}
 
-	fun MoveEnd(var self) {
+	/// Moves the cursor to the end of the buffer.
+	pub fun MoveEnd(var self) {
 		self.cursor = self.chars.Len()
 	}
 
-	fun ClearBeforeCursor(var self) {
+	/// Deletes all characters before the cursor.
+	pub fun ClearBeforeCursor(var self) {
 		if self.cursor <= 0 { return }
 		let next: List[String] = []
 		var i = self.cursor
@@ -141,7 +198,8 @@ def TextBuffer {
 		self.cursor = 0
 	}
 
-	fun ClearAfterCursor(var self) {
+	/// Deletes all characters after the cursor.
+	pub fun ClearAfterCursor(var self) {
 		if self.cursor >= self.chars.Len() { return }
 		let next: List[String] = []
 		var i: I64 = 0
@@ -152,7 +210,8 @@ def TextBuffer {
 		self.chars = next
 	}
 
-	fun DeletePrevWord(var self) {
+	/// Deletes the word immediately before the cursor.
+	pub fun DeletePrevWord(var self) {
 		if self.cursor <= 0 { return }
 		var start = self.cursor
 		for start > 0 && self.chars[start - 1] == " " {
@@ -173,7 +232,8 @@ def TextBuffer {
 		self.cursor = start
 	}
 
-	fun HandleEditKey(var self, key: KeyEvent) -> Bool {
+	/// Applies editing key events (`Char`, `Space`, `Paste`, arrows, `Home`/`End`, `Ctrl` shortcuts).
+	pub fun HandleEditKey(var self, key: KeyEvent) -> Bool {
 		match key {
 			.Char(s) => {
 				self.Insert(s)
@@ -181,6 +241,10 @@ def TextBuffer {
 			}
 			.Space => {
 				self.Insert(" ")
+				true
+			}
+			.Paste(text) => {
+				self.Insert(SanitizeSingleLinePaste(text))
 				true
 			}
 			.Backspace => {
@@ -278,10 +342,23 @@ def Input {
 	}
 
 	/// Pre-populates the editable text buffer with `initial`.
-
 	pub fun WithInitial(self, initial: String) -> Input {
 		var next = self
 		next.buffer = TextBuffer.New(initial)
+		next
+	}
+
+	/// Pre-populates the buffer with `initial` and places the cursor at character index `cursor`.
+	pub fun WithInitialCursor(self, initial: String, cursor: I64) -> Input {
+		var next = self
+		next.buffer = TextBuffer.NewWithCursor(initial, cursor)
+		next
+	}
+
+	/// Places the cursor at character index `cursor` (clamped to `[0, len]`).
+	pub fun WithCursor(self, cursor: I64) -> Input {
+		var next = self
+		next.buffer.SetCursor(cursor)
 		next
 	}
 

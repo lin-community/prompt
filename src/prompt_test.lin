@@ -505,3 +505,175 @@ fun TestStreamRunnersEndToEnd(t: ^testing.Test) {
 		.Err(e) => t.Equal(e.kind.ToString(), "eof")
 	}
 }
+
+@Test
+fun TestTextBufferExportAndCursorPresets(t: ^testing.Test) {
+	var tb = TextBuffer.NewWithCursor("hello", 2)
+	t.Equal(tb.Cursor(), 2)
+	tb.Insert("XX")
+	t.Equal(tb.Text(), "heXXllo")
+	t.Equal(tb.Cursor(), 4)
+	tb.SetCursor(100)
+	t.Equal(tb.Cursor(), 7)
+	tb.SetCursor(-3)
+	t.Equal(tb.Cursor(), 0)
+
+	var inp = Input.New("Edit:").WithInitialCursor("abcdef", 3).WithTheme(Theme.Plain())
+	t.Equal(inp.Cursor(), 3)
+	match inp.RunWithKeys([.Char("Z"), .Enter]) {
+		.Ok(v) => t.Equal(v, "abcZdef")
+		.Err(_) => t.Assert(false)
+	}
+
+	var inp2 = Input.New("x:").WithInitial("hi").WithCursor(-5)
+	t.Equal(inp2.Cursor(), 0)
+	var inp3 = Input.New("x:").WithInitial("hi").WithCursor(99)
+	t.Equal(inp3.Cursor(), 2)
+
+	// Password initial buffer via exported TextBuffer
+	var tb2 = TextBuffer.New("ab")
+	t.Equal(tb2.Len(), 2)
+	t.Equal(tb2.Text(), "ab")
+}
+
+@Test
+fun TestKeyDecoderAltAndBracketedPaste(t: ^testing.Test) {
+	let evs = KeyDecoder.DecodeString("\x1Bx\x1B \x1B\x7F\x1B[200~hello\nworld\x1B[201~")
+	t.Equal(evs.Len(), 4)
+	t.Equal(evs[0].ToString(), "Alt(x)")
+	t.Equal(evs[1].ToString(), "Alt( )")
+	t.Equal(evs[2].ToString(), "Alt(Backspace)")
+	t.Equal(evs[3].ToString(), "Paste(hello\nworld)")
+
+	// Streaming split across paste markers
+	var dec = KeyDecoder.New()
+	t.Equal(dec.FeedBytes("\x1B[200~abc".Bytes()).Len(), 0)
+	let pasted = dec.FeedBytes("\x1B[201~".Bytes())
+	t.Equal(pasted.Len(), 1)
+	t.Equal(pasted[0].ToString(), "Paste(abc)")
+
+	// Unterminated paste flushes remaining content
+	var dec2 = KeyDecoder.New()
+	t.Equal(dec2.FeedBytes("\x1B[200~tail".Bytes()).Len(), 0)
+	let tailFlush = dec2.Flush()
+	t.Equal(tailFlush.Len(), 1)
+	t.Equal(tailFlush[0].ToString(), "Paste(tail)")
+
+	// Split Alt sequence across feeds
+	var dec3 = KeyDecoder.New()
+	t.Equal(dec3.FeedBytes("\x1B".Bytes()).Len(), 0)
+	let alt = dec3.FeedBytes("k".Bytes())
+	t.Equal(alt.Len(), 1)
+	t.Equal(alt[0].ToString(), "Alt(k)")
+
+	// Pasted payload into single-line Input sanitizes newlines/tabs
+	var inp = Input.New("P:").WithTheme(Theme.Plain())
+	match inp.RunWithKeys([.Paste("ab\ncd\tef"), .Enter]) {
+		.Ok(v) => t.Equal(v, "ab cd ef")
+		.Err(_) => t.Assert(false)
+	}
+
+	// Alt and Paste enum ToString
+	t.Equal(KeyEquals(.Alt("x"), .Alt("x")), true)
+	t.Equal(KeyEquals(.Paste("a"), .Paste("b")), false)
+}
+
+@Test
+fun TestDisplayWidthAndTruncation(t: ^testing.Test) {
+	t.Equal(DisplayWidth(""), 0)
+	t.Equal(DisplayWidth("abc"), 3)
+	t.Equal(DisplayWidth("你好"), 4)
+	t.Equal(DisplayWidth("a你b"), 4)
+	t.Equal(DisplayWidth("🚀!"), 3)
+	t.Equal(DisplayWidth("é"), 1)
+
+	t.Equal(TruncateDisplayWidth("你好世界", 0), "")
+	t.Equal(TruncateDisplayWidth("你好世界", 4), "你好")
+	t.Equal(TruncateDisplayWidth("你好世界", 5), "你好")
+	t.Equal(TruncateDisplayWidth("abcdef", 3), "abc")
+	t.Equal(TruncateDisplayWidth("abc", 10), "abc")
+	t.Equal(TruncateDisplayWidth("a你好", 2), "a")
+
+	t.Equal(TruncateDisplayWidthEllipsis("你好世界", 5, "…"), "你好…")
+	t.Equal(TruncateDisplayWidthEllipsis("abcdef", 4, "…"), "abc…")
+	t.Equal(TruncateDisplayWidthEllipsis("abc", 4, "…"), "abc")
+	t.Equal(TruncateDisplayWidthEllipsis("abc", 0, "…"), "")
+
+	t.Equal(PadToDisplayWidth("你好", 6), "你好  ")
+	t.Equal(PadToDisplayWidth("abcdef", 6), "abcdef")
+	t.Equal(PadToDisplayWidth("ab", 4), "ab  ")
+}
+
+@Test
+fun TestRenderFrameDiffAndScreenBuffer(t: ^testing.Test) {
+	// Identical frames emit nothing
+	t.Equal(RenderFrameDiff(2, "a\nb", "a\nb"), "")
+
+	// Changing only the last line rewrites just that line without moving up
+	let d1 = RenderFrameDiff(2, "a\nb", "a\nc")
+	t.Assert(!d1.Contains("\x1B[1A"))
+	t.Assert(d1.Contains("\x1B[2K\r"))
+	t.Assert(d1.Contains("c"))
+	t.Assert(!d1.Contains("a\n"))
+
+	// Changing the first line moves up and redraws from there
+	let d2 = RenderFrameDiff(2, "a\nb", "x\nb")
+	t.Assert(d2.Contains("\x1B[1A"))
+	t.Assert(d2.Contains("x\nb"))
+
+	// Appending trailing lines keeps the unchanged prefix untouched
+	let d3 = RenderFrameDiff(1, "one", "one\ntwo")
+	t.Equal(d3, "\ntwo")
+
+	// Shrinking lines clears trailing rows
+	let d4 = RenderFrameDiff(2, "a\nb", "a")
+	t.Assert(d4.Contains("\x1B[2K\r"))
+	t.Assert(!d4.Contains("b"))
+
+	var sb = ScreenBuffer.New()
+	t.Equal(sb.PrevLines(), 0)
+	t.Equal(sb.NextFrame("one"), "one")
+	t.Equal(sb.PrevLines(), 1)
+	t.Equal(sb.NextFrame("one\ntwo"), "\ntwo")
+	t.Equal(sb.PrevLines(), 2)
+	t.Equal(sb.NextFrame("one\ntwo"), "")
+	t.Equal(sb.NextFinalFrame("done"), "\x1B[1A\x1B[2K\r\x1B[0Jdone\n")
+	sb.Reset()
+	t.Equal(sb.PrevLines(), 0)
+}
+
+@Test
+fun TestFuzzyMatcherReuseAndUnicode(t: ^testing.Test) {
+	var m = FuzzyMatcher.New("fb")
+	t.Equal(m.QueryLen(), 2)
+	match m.Match("foo_bar", 0) {
+		.Some(fm1) => {
+			t.Equal(fm1.positions.Len(), 2)
+			t.Equal(fm1.positions[0], 0)
+			t.Equal(fm1.positions[1], 4)
+			match m.Match("zz_f_x_b_zz", 1) {
+				.Some(fm2) => t.Assert(fm1.score > fm2.score)
+				.None => t.Assert(false)
+			}
+		}
+		.None => t.Assert(false)
+	}
+	// UTF-8 candidates score by codepoint positions
+	match FuzzyMatchScore("世界", "你好世界", 0) {
+		.Some(fm) => {
+			t.Equal(fm.positions.Len(), 2)
+			t.Equal(fm.positions[0], 2)
+			t.Equal(fm.positions[1], 3)
+		}
+		.None => t.Assert(false)
+	}
+	// Empty query matches all with score 0
+	match FuzzyMatchScore("", "anything", 7) {
+		.Some(fm) => {
+			t.Equal(fm.score, 0)
+			t.Equal(fm.itemIndex, 7)
+			t.Equal(fm.positions.Len(), 0)
+		}
+		.None => t.Assert(false)
+	}
+}

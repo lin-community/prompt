@@ -219,3 +219,194 @@ pub fun RenderFrame(prevLines: I64, content: String) -> String {
 	sb.Append(content)
 	sb.Build()
 }
+
+/// Returns the terminal cell width (0, 1, or 2) of Unicode scalar value `cp`.
+///
+/// Covers combining marks (0), East Asian Wide/Fullwidth and emoji ranges (2),
+/// and all other codepoints (1).
+pub fun CodepointDisplayWidth(cp: U32) -> I64 {
+	// Zero-width combining marks and format controls
+	if cp >= 0x0300 as U32 && cp <= 0x036F as U32 || cp >= 0x1AB0 as U32 && cp <= 0x1AFF as U32 || cp >= 0x1DC0 as U32 && cp <= 0x1DFF as U32 || cp >= 0x200B as U32 && cp <= 0x200F as U32 || cp >= 0x20D0 as U32 && cp <= 0x20FF as U32 || cp >= 0xFE00 as U32 && cp <= 0xFE0F as U32 || cp >= 0xFE20 as U32 && cp <= 0xFE2F as U32 {
+		return 0
+	}
+	// East Asian Wide / Fullwidth and CJK / emoji blocks
+	if cp >= 0x1100 as U32 && cp <= 0x115F as U32 || cp >= 0x2E80 as U32 && cp <= 0x303E as U32 || cp >= 0x3041 as U32 && cp <= 0x33FF as U32 || cp >= 0x3400 as U32 && cp <= 0x4DBF as U32 || cp >= 0x4E00 as U32 && cp <= 0xA4CF as U32 || cp >= 0xA960 as U32 && cp <= 0xA97F as U32 || cp >= 0xAC00 as U32 && cp <= 0xD7A3 as U32 || cp >= 0xF900 as U32 && cp <= 0xFAFF as U32 || cp >= 0xFE10 as U32 && cp <= 0xFE19 as U32 || cp >= 0xFE30 as U32 && cp <= 0xFE6F as U32 || cp >= 0xFF00 as U32 && cp <= 0xFF60 as U32 || cp >= 0xFFE0 as U32 && cp <= 0xFFE6 as U32 || cp >= 0x1F300 as U32 && cp <= 0x1FAFF as U32 || cp >= 0x20000 as U32 && cp <= 0x3FFFD as U32 {
+		return 2
+	}
+	1
+}
+
+fun DecodeNextCodepoint(s: String, i: I64) -> struct(U32, I64) {
+	let n = s.Len()
+	let b0 = s.ByteAt(i) as U32
+	if b0 < 0x80 as U32 { return .(b0, 1) }
+	if b0 >= 0xC2 as U32 && b0 <= 0xDF as U32 && i + 1 < n {
+		let b1 = s.ByteAt(i + 1) as U32
+		return .((b0 & 0x1F as U32) << 6 as U32 | b1 & 0x3F as U32, 2)
+	}
+	if b0 >= 0xE0 as U32 && b0 <= 0xEF as U32 && i + 2 < n {
+		let b1 = s.ByteAt(i + 1) as U32
+		let b2 = s.ByteAt(i + 2) as U32
+		return .((b0 & 0x0F as U32) << 12 as U32 | (b1 & 0x3F as U32) << 6 as U32 | b2 & 0x3F as U32, 3)
+	}
+	if b0 >= 0xF0 as U32 && b0 <= 0xF4 as U32 && i + 3 < n {
+		let b1 = s.ByteAt(i + 1) as U32
+		let b2 = s.ByteAt(i + 2) as U32
+		let b3 = s.ByteAt(i + 3) as U32
+		return .((b0 & 0x07 as U32) << 18 as U32 | (b1 & 0x3F as U32) << 12 as U32 | (b2 & 0x3F as U32) << 6 as U32 | b3 & 0x3F as U32, 4)
+	}
+	.(b0, 1)
+}
+
+/// Returns the display column width of `s` accounting for wide CJK/emoji characters and combining marks.
+pub fun DisplayWidth(s: String) -> I64 {
+	let n = s.Len()
+	var cols: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let decoded = DecodeNextCodepoint(s, i)
+		cols += CodepointDisplayWidth(decoded.0)
+		i += decoded.1
+	}
+	cols
+}
+
+/// Truncates `s` to at most `maxCols` display columns without splitting a wide character.
+pub fun TruncateDisplayWidth(s: String, maxCols: I64) -> String {
+	if maxCols <= 0 { return "" }
+	let n = s.Len()
+	var cols: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let decoded = DecodeNextCodepoint(s, i)
+		let w = CodepointDisplayWidth(decoded.0)
+		if cols + w > maxCols { break }
+		cols += w
+		i += decoded.1
+	}
+	if i >= n { return s }
+	s.Slice(0, i)
+}
+
+/// Truncates `s` to at most `maxCols` display columns, appending `ellipsis` when truncated.
+pub fun TruncateDisplayWidthEllipsis(s: String, maxCols: I64, ellipsis: String) -> String {
+	if maxCols <= 0 { return "" }
+	if DisplayWidth(s) <= maxCols { return s }
+	let ew = DisplayWidth(ellipsis)
+	if ew >= maxCols { return TruncateDisplayWidth(ellipsis, maxCols) }
+	TruncateDisplayWidth(s, maxCols - ew) + ellipsis
+}
+
+/// Pads `s` with trailing spaces until it reaches `width` display columns.
+pub fun PadToDisplayWidth(s: String, width: I64) -> String {
+	let w = DisplayWidth(s)
+	if w >= width { return s }
+	let sb = StringBuilder.New()
+	sb.Append(s)
+	var i = w
+	for i < width {
+		sb.Append(" ")
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Splits `s` into display lines (an empty string yields an empty list).
+fun SplitDisplayLines(s: String) -> List[String] {
+	let out: List[String] = []
+	let n = s.Len()
+	if n == 0 { return out }
+	var start: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		if s.ByteAt(i) == b'\n' {
+			out.Push(s.Slice(start, i))
+			start = i + 1
+		}
+		i += 1
+	}
+	out.Push(s.Slice(start, n))
+	out
+}
+
+/// Builds a minimal terminal frame diff from `prevContent` to `nextContent`.
+///
+/// Only lines starting from the first changed line are rewritten; unchanged leading lines are preserved.
+pub fun RenderFrameDiff(prevLines: I64, prevContent: String, nextContent: String) -> String {
+	if prevLines <= 0 || prevContent.Len() == 0 { return nextContent }
+	let prevArr = SplitDisplayLines(prevContent)
+	let nextArr = SplitDisplayLines(nextContent)
+	let minLen = if prevArr.Len() < nextArr.Len() { prevArr.Len() } else { nextArr.Len() }
+
+	var firstDiff: I64 = 0
+	for firstDiff < minLen {
+		if prevArr[firstDiff] != nextArr[firstDiff] { break }
+		firstDiff += 1
+	}
+	if firstDiff == minLen && prevArr.Len() == nextArr.Len() { return "" }
+
+	let sb = StringBuilder.New()
+	if firstDiff == prevArr.Len() {
+		// Previous frame is an unchanged prefix of the next frame: append only the new trailing lines.
+		var i = firstDiff
+		for i < nextArr.Len() {
+			sb.Append("\n")
+			sb.Append(nextArr[i])
+			i += 1
+		}
+		return sb.Build()
+	}
+
+	let rowsUp = prevArr.Len() - 1 - firstDiff
+	if rowsUp > 0 {
+		sb.Append(AnsiCursorUp(rowsUp))
+	}
+	sb.Append(AnsiClearLine())
+	sb.Append(AnsiClearToEnd())
+	var i = firstDiff
+	for i < nextArr.Len() {
+		if i > firstDiff {
+			sb.Append("\n")
+		}
+		sb.Append(nextArr[i])
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Stateful screen buffer that emits minimal ANSI diffs between consecutive rendered frames.
+pub struct ScreenBuffer {
+	prevLines: I64
+	prevContent: String
+}
+
+def ScreenBuffer {
+	/// Creates a new empty `ScreenBuffer`.
+	pub fun New() -> ScreenBuffer {
+		ScreenBuffer{ prevLines: 0; prevContent: "" }
+	}
+
+	/// Resets the screen buffer to the pristine (no previous frame) state.
+	pub fun Reset(var self) {
+		self.prevLines = 0
+		self.prevContent = ""
+	}
+
+	/// Returns the number of display lines in the last rendered frame.
+	pub fun PrevLines(self) -> I64 {
+		self.prevLines
+	}
+
+	/// Computes the minimal diff from the previous frame to `content`, updates state, and returns the ANSI payload.
+	pub fun NextFrame(var self, content: String) -> String {
+		let frame = RenderFrameDiff(self.prevLines, self.prevContent, content)
+		self.prevLines = CountLines(content)
+		self.prevContent = content
+		frame
+	}
+
+	/// Computes the minimal diff for the final frame and appends a trailing newline.
+	pub fun NextFinalFrame(var self, content: String) -> String {
+		self.NextFrame(content) + "\n"
+	}
+}

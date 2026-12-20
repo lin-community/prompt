@@ -4,6 +4,19 @@
 
 import std.os
 
+/// Disables terminal echo on Unix TTYs so password keystrokes are not echoed by the terminal.
+/// Falls back to no-op when stdin is not a TTY or on unsupported platforms.
+fun TryDisableTerminalEcho() -> Bool {
+	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
+	os.RunCmd("stty -echo 2>/dev/null") == 0
+}
+
+/// Restores terminal echo after a password prompt finishes or is cancelled.
+fun RestoreTerminalEcho() {
+	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	_ = os.RunCmd("stty echo 2>/dev/null")
+}
+
 def Input {
 	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.
 	pub fun Prompt(var self) -> String ! PromptError {
@@ -17,7 +30,15 @@ def Input {
 
 def Password {
 	/// Runs this `Password` prompt interactively on process `stdin` and `stdout`.
+	///
+	/// On Unix TTYs, terminal echo is disabled before reading and restored on completion or cancellation.
 	pub fun Prompt(var self) -> String ! PromptError {
+		let echoDisabled = TryDisableTerminalEcho()
+		defer {
+			if echoDisabled {
+				RestoreTerminalEcho()
+			}
+		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
 		let res = self.Run(var stdin, var stdout)
