@@ -6,7 +6,6 @@ import std.os
 import std.process
 import std.strings
 import std.testing
-import std.time
 
 fun ChmodExecutable(path: String) -> Bool {
 	var cmd = process.Command.New("chmod")
@@ -706,8 +705,8 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 	// then verify restore passes the exact saved state (not a hardcoded reset).
 	let savedState = "gfmt1:cflag=4b00:iflag=6b02:ispeed=38400:ospeed=38400"
 	let prevPath = os.Env("PATH")
-	let dir = "/tmp/lin_prompt_stty_" + I64ToString(time.NowNanos())
-	let dir2 = "/tmp/lin_prompt_stty_fallback_" + I64ToString(time.NowNanos())
+	let dir = t.TempDir() + "/lin_prompt_stty"
+	let dir2 = t.TempDir() + "/lin_prompt_stty_fallback"
 	let logPath = dir + "/log.txt"
 	let sttyPath = dir + "/stty"
 	let logPath2 = dir2 + "/log.txt"
@@ -778,7 +777,7 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 	// returns the original state captured by the outer enter (as two nested prompts do).
 	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
 	let prevPath = os.Env("PATH")
-	let dir = "/tmp/lin_prompt_nested_" + I64ToString(time.NowNanos())
+	let dir = t.TempDir() + "/lin_prompt_nested"
 	let logPath = dir + "/log.txt"
 	_ = fs.EnsureDir(dir)
 	defer {
@@ -806,7 +805,7 @@ fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 	// next Restore would restore that stale capture instead of the cooked fallback.
 	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
 	let prevPath = os.Env("PATH")
-	let dir = "/tmp/lin_prompt_failed_enter_" + I64ToString(time.NowNanos())
+	let dir = t.TempDir() + "/lin_prompt_failed_enter"
 	let logPath = dir + "/log.txt"
 	_ = fs.EnsureDir(dir)
 	defer {
@@ -833,7 +832,7 @@ fun TestTerminalModeRestoreFallsBackWhenSavedRestoreFails(t: ^testing.Test) {
 	// cooked defaults rather than leaving the terminal in raw mode.
 	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
 	let prevPath = os.Env("PATH")
-	let dir = "/tmp/lin_prompt_restore_fail_" + I64ToString(time.NowNanos())
+	let dir = t.TempDir() + "/lin_prompt_restore_fail"
 	let logPath = dir + "/log.txt"
 	_ = fs.EnsureDir(dir)
 	defer {
@@ -862,7 +861,7 @@ fun TestUnbalancedRepeatedTerminalModeEnterSemantics(t: ^testing.Test) {
 	// second Restore pops the outer (original) capture.
 	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
 	let prevPath = os.Env("PATH")
-	let dir = "/tmp/lin_prompt_unbalanced_" + I64ToString(time.NowNanos())
+	let dir = t.TempDir() + "/lin_prompt_unbalanced"
 	let logPath = dir + "/log.txt"
 	_ = fs.EnsureDir(dir)
 	defer {
