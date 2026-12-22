@@ -3,6 +3,7 @@
 import std.fs
 import std.io
 import std.os
+import std.process
 import std.strings
 import std.testing
 import std.time
@@ -689,7 +690,7 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 	t.Assert(restore.Contains("echo"))
 	t.Assert(restore.Contains("icanon"))
 
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return }
 
 	// Mock `stty` with a PATH shim: capture original state via `-g`, enter raw mode,
 	// then verify restore passes the exact saved state (not a hardcoded reset).
@@ -712,7 +713,10 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 
 	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo \"" + savedState + "\"\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(sttyPath, script)
-	_ = os.RunCmd("chmod +x " + sttyPath)
+	var cm1 = process.Command.New("chmod")
+	cm1.Arg("+x")
+	cm1.Arg(sttyPath)
+	_ = cm1.Status()
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
 
 	let entered = TryEnterRawTerminalMode()
@@ -727,8 +731,8 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 	// Restore must pass the exact saved state as a single argument, with no hardcoded reset.
 	t.Assert(log.Contains("-isig\n" + savedState + "\n"))
 	t.Assert(!log.Contains("echo icanon"))
-	let enterPos = log.IndexOf("-icanon")
-	let restorePos = log.IndexOf(savedState)
+	let enterPos = log.IndexOf("-icanon") ?? -1
+	let restorePos = log.IndexOf(savedState) ?? -1
 	t.Assert(enterPos >= 0)
 	t.Assert(restorePos > enterPos)
 
@@ -740,7 +744,10 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 	// When `stty -g` fails (e.g. non-TTY), entering still works and restore falls back safely.
 	let fallbackScript = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath2 + "\"\n" + "if [ \"$1\" = \"-g\" ]; then exit 1; fi\n" + "exit 0\n"
 	_ = fs.WriteText(sttyPath2, fallbackScript)
-	_ = os.RunCmd("chmod +x " + sttyPath2)
+	var cm2 = process.Command.New("chmod")
+	cm2.Arg("+x")
+	cm2.Arg(sttyPath2)
+	_ = cm2.Status()
 	_ = os.SetEnv("PATH", dir2 + ":" + prevPath)
 
 	let enteredFallback = TryEnterRawTerminalMode()
@@ -757,7 +764,7 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 	// Two-level nested TryEnter/Restore must restore in LIFO order: the inner
 	// restore returns the state captured by the inner enter, and the outer restore
 	// returns the original state captured by the outer enter (as two nested prompts do).
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return }
 	let prevPath = os.Env("PATH")
 	let dir = "/tmp/lin_prompt_nested_" + I64ToString(time.NowNanos())
 	let logPath = dir + "/log.txt"
@@ -769,7 +776,10 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 
 	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  n=$(cat \"" + dir + "/count\" 2>/dev/null || echo 0)\n" + "  echo $((n+1)) > \"" + dir + "/count\"\n" + "  if [ \"$n\" = \"0\" ]; then echo outerMode; else echo innerMode; fi\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
-	_ = os.RunCmd("chmod +x " + dir + "/stty")
+	var cm = process.Command.New("chmod")
+	cm.Arg("+x")
+	cm.Arg(dir + "/stty")
+	_ = cm.Status()
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
 
 	t.Assert(TryEnterRawTerminalMode())
@@ -785,7 +795,7 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 	// A failed raw-mode switch must pop the state it just captured. Otherwise the
 	// next Restore would restore that stale capture instead of the cooked fallback.
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return }
 	let prevPath = os.Env("PATH")
 	let dir = "/tmp/lin_prompt_failed_enter_" + I64ToString(time.NowNanos())
 	let logPath = dir + "/log.txt"
@@ -797,7 +807,10 @@ fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 
 	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo staleMode\n" + "  exit 0\n" + "fi\n" + "case \"$*\" in\n" + "  *-icanon*) exit 1;;\n" + "esac\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
-	_ = os.RunCmd("chmod +x " + dir + "/stty")
+	var cm = process.Command.New("chmod")
+	cm.Arg("+x")
+	cm.Arg(dir + "/stty")
+	_ = cm.Status()
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
 
 	t.Assert(!TryEnterRawTerminalMode())
@@ -812,7 +825,7 @@ fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 fun TestTerminalModeRestoreFallsBackWhenSavedRestoreFails(t: ^testing.Test) {
 	// If restoring the exact saved mode fails, RestoreTerminalMode falls back to
 	// cooked defaults rather than leaving the terminal in raw mode.
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return }
 	let prevPath = os.Env("PATH")
 	let dir = "/tmp/lin_prompt_restore_fail_" + I64ToString(time.NowNanos())
 	let logPath = dir + "/log.txt"
@@ -824,7 +837,10 @@ fun TestTerminalModeRestoreFallsBackWhenSavedRestoreFails(t: ^testing.Test) {
 
 	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo savedMode\n" + "  exit 0\n" + "fi\n" + "if [ \"$1\" = \"savedMode\" ]; then exit 1; fi\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
-	_ = os.RunCmd("chmod +x " + dir + "/stty")
+	var cm = process.Command.New("chmod")
+	cm.Arg("+x")
+	cm.Arg(dir + "/stty")
+	_ = cm.Status()
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
 
 	t.Assert(TryEnterRawTerminalMode())
@@ -841,7 +857,7 @@ fun TestUnbalancedRepeatedTerminalModeEnterSemantics(t: ^testing.Test) {
 	// that Restore restores the second capture (the raw mode entered by the first),
 	// leaving the first capture pending. The terminal remains raw until a matching
 	// second Restore pops the outer (original) capture.
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return }
 	let prevPath = os.Env("PATH")
 	let dir = "/tmp/lin_prompt_unbalanced_" + I64ToString(time.NowNanos())
 	let logPath = dir + "/log.txt"
@@ -853,7 +869,10 @@ fun TestUnbalancedRepeatedTerminalModeEnterSemantics(t: ^testing.Test) {
 
 	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  n=$(cat \"" + dir + "/count\" 2>/dev/null || echo 0)\n" + "  echo $((n+1)) > \"" + dir + "/count\"\n" + "  if [ \"$n\" = \"0\" ]; then echo outerMode; else echo innerRawMode; fi\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
-	_ = os.RunCmd("chmod +x " + dir + "/stty")
+	var cm = process.Command.New("chmod")
+	cm.Arg("+x")
+	cm.Arg(dir + "/stty")
+	_ = cm.Status()
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
 
 	t.Assert(TryEnterRawTerminalMode())

@@ -84,7 +84,7 @@ fun CaptureTerminalMode() -> ?String {
 	cmd.Arg("-g")
 	match cmd.Output() {
 		.Ok(out) => {
-			if !out.Success() { return .None }
+			if !out.IsSuccess() { return .None }
 			let saved = TrimAsciiWhitespace(out.stdout)
 			if saved.Len() == 0 { return .None }
 			.Some(saved)
@@ -101,7 +101,7 @@ fun CaptureTerminalMode() -> ?String {
 /// the capture just pushed is popped again, leaving any outer capture intact. Falls
 /// back to no-op (`false`) when stdin is not a TTY or on unsupported platforms.
 pub fun TryEnterRawTerminalMode() -> Bool {
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return false }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return false }
 	var capturedNow = false
 	if let .Some(saved) = CaptureTerminalMode() {
 		PushSavedTerminalMode(saved)
@@ -121,7 +121,7 @@ pub fun TryEnterRawTerminalMode() -> Bool {
 /// the saved state fails. Each successful `TryEnterRawTerminalMode` needs one matching
 /// call; an unbalanced repeated enter is only popped one level at a time.
 pub fun RestoreTerminalMode() {
-	if os.HostOS() == "windows" || os.HostOS() == "wasi" { return }
+	if BuildTarget.OS == .Windows || BuildTarget.OS == .Wasi { return }
 	match PopSavedTerminalMode() {
 		.Some(saved) => {
 			if !RunStty([saved]) {
