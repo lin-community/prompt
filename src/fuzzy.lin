@@ -1,6 +1,6 @@
 //! Fuzzy subsequence/substring matcher and interactive `FuzzySelect` prompt state machine.
 
-import std.sort
+import core.sort
 
 /// Scored fuzzy match for a single candidate item, including matched character indices.
 pub struct FuzzyMatch {
