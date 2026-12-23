@@ -6,7 +6,7 @@ fun MakeBenchItems() -> List[String] {
 	let items: List[String] = []
 	var i: I64 = 0
 	for i < 200 {
-		items.Push("src/module_" + I64ToString(i) + "/file_handler_" + I64ToString(i % 17) + ".lin")
+		items.Push("src/module_" + i.ToString() + "/file_handler_" + (i % 17).ToString() + ".lin")
 		i += 1
 	}
 	items

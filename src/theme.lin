@@ -141,25 +141,25 @@ pub fun AnsiClearToEnd() -> String {
 /// Returns the ANSI escape sequence to move the cursor up by `n` lines (`""` if `n <= 0`).
 pub fun AnsiCursorUp(n: I64) -> String {
 	if n <= 0 { return "" }
-	"\x1B[" + I64ToString(n) + "A"
+	"\x1B[" + n.ToString() + "A"
 }
 
 /// Returns the ANSI escape sequence to move the cursor down by `n` lines (`""` if `n <= 0`).
 pub fun AnsiCursorDown(n: I64) -> String {
 	if n <= 0 { return "" }
-	"\x1B[" + I64ToString(n) + "B"
+	"\x1B[" + n.ToString() + "B"
 }
 
 /// Returns the ANSI escape sequence to move the cursor right by `n` columns (`""` if `n <= 0`).
 pub fun AnsiCursorRight(n: I64) -> String {
 	if n <= 0 { return "" }
-	"\x1B[" + I64ToString(n) + "C"
+	"\x1B[" + n.ToString() + "C"
 }
 
 /// Returns the ANSI escape sequence to move the cursor left by `n` columns (`""` if `n <= 0`).
 pub fun AnsiCursorLeft(n: I64) -> String {
 	if n <= 0 { return "" }
-	"\x1B[" + I64ToString(n) + "D"
+	"\x1B[" + n.ToString() + "D"
 }
 
 /// Returns the ANSI escape sequence to hide the terminal cursor.

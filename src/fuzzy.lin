@@ -554,7 +554,7 @@ def FuzzySelect {
 					let end = if start + self.pageSize < n { start + self.pageSize } else { n }
 					if start > 0 {
 						sb.Append("\n  ")
-						sb.Append(self.theme.FormatHint("↑ " + I64ToString(start) + " more"))
+						sb.Append(self.theme.FormatHint("↑ " + start.ToString() + " more"))
 					}
 					let padLen = SplitUtf8Chars(self.theme.pointer).Len()
 					var i = start
@@ -575,7 +575,7 @@ def FuzzySelect {
 					}
 					if end < n {
 						sb.Append("\n  ")
-						sb.Append(self.theme.FormatHint("↓ " + I64ToString(n - end) + " more"))
+						sb.Append(self.theme.FormatHint("↓ " + (n - end).ToString() + " more"))
 					}
 				}
 				if self.errorMsg.Len() > 0 {
