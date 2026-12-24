@@ -1,0 +1,222 @@
+# Lin Programming Language — LLM Reference (lin 0.21.0)
+
+> Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
+
+## Syntax & Anti-Hallucination Quick Reference
+- **Declarations**: `fun Name(a: I64, b: String) -> I64 { ... }`, `let x = 1` (immutable), `var y = 2` (mutable), `const N = 10`. Visibility: `pub`, `internal`, or private by default. No `fn`, `mut`, `:=`, or mandatory semicolons.
+- **Methods & Traits**: `def Point { pub fun Len(self) -> F64 { ... }; pub fun Move(var self, dx: F64) { ... } }` and `def Point: ToString { ... }` (use `def`, NOT `impl`).
+- **Types & Generics**: `I8/I16/I32/I64/I128/ISize`, `U8/U16/U32/U64/U128/USize`, `F16/F32/F64`, `Bool`, `Char`, `String`, `Unit` (`F16`/`I128`/`U128` are non-FFI-safe across `@Extern`/`@Export`). Generics use brackets: `List[T]`, `Map[K, V]`, `Set[T]`, `?T` (`Option[T]`), `T ! E` (`Result[T, E]`), `^T` (heap ref), `*T` (unsafe raw ptr).
+- **Literals & Strings**: list `[1, 2]`, map `["k": 1]`, empty map `[:]`, struct `Point{ x: 1; y: 2 }` (separate inline fields with `;` or newlines, NOT `,`), byte literal `b'a'`, string interpolation `"hi ${name}"`, multiline indent-stripped `"""..."""` (content begins on next line), and raw strings `#"no "escape""#` / `#"""..."""#`.
+- **Control Flow**: `if cond { ... } else { ... }`, `if let .Some(v) = opt { ... }`, `for x in xs { ... }`, `for cond { ... }` (NO `while` keyword), `match v { .Ok(x) => x; .Err(e) => ... }`, `defer { ... }`.
+- **Error Handling**: `Result[T, E]` is written `T ! E` with `.Ok(v)` / `.Err(e)`. Propagate errors with prefix `try expr` (NOT postfix `?`). Coalesce `?T` with `opt ?? fallback`.
+- **Concurrency**: `let tk = spawn { ... }; tk.Join()`, `Channel[T].New(cap)` (`ch <- v`, `<-ch`), `Mutex[T].New(init)` (`.With[R]((st) => ...)` / `.Get()` / `.Set(v)`).
+- **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
+- **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
+
+## Module `src` [Requires: `HAS_FS`]
+Boolean confirmation (`Y/n`, `y/N`) prompt state machine.
+- `pub struct Confirm { /* private fields */ }` — Interactive Yes/No confirmation prompt.
+- `pub fun Confirm.New(message: String) -> Confirm` — Creates a new `Confirm` prompt defaulting to `false` (`y/N`).
+- `pub fun Confirm.WithDefault(self, value: Bool) -> Confirm` — Sets the default answer returned when the user presses `Enter` directly.
+- `pub fun Confirm.WithInstantConfirm(self, enabled: Bool) -> Confirm` — When enabled, pressing `y`/`Y` or `n`/`N` submits immediately without requiring `Enter`.
+- `pub fun Confirm.WithTheme(self, theme: Theme) -> Confirm` — Applies a custom `Theme` to this prompt.
+- `pub fun Confirm.Status(self) -> PromptStatus` — Returns the current lifecycle status.
+- `pub fun Confirm.Value(self) -> Bool` — Returns the effective boolean choice (pending selection or default).
+- `pub fun Confirm.HandleKey(var self, key: KeyEvent) -> PromptStatus` — Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+- `pub fun Confirm.Render(self) -> String` — Renders the confirmation prompt line.
+- `pub fun Confirm.Result(self) -> Result[Bool,PromptError]` — Returns the confirmed boolean value or a `PromptError`.
+- `pub fun Confirm.RunWithKeys(var self, keys: List[KeyEvent]) -> Result[Bool,PromptError]` — Drives the prompt with a deterministic sequence of `KeyEvent`s.
+- `pub fun Confirm.RunWithBytes(var self, raw: Slice[U8]) -> Result[Bool,PromptError]` — Drives the prompt with raw VT100/UTF-8 input bytes.
+- `pub enum PromptErrorKind { Cancelled Eof InvalidConfig IoError }` — Classification of prompt execution failures.
+- `pub fun PromptErrorKind.ToString(self) -> String`
+- `pub struct PromptError { pub kind: PromptErrorKind pub message: String }` — Structured error returned by interactive prompts.
+- `pub fun PromptError.New(kind: PromptErrorKind, message: String) -> PromptError` — Creates a new `PromptError` with `kind` and `message`.
+- `pub fun PromptError.Cancelled() -> PromptError` — Creates a `.Cancelled` prompt error.
+- `pub fun PromptError.Eof() -> PromptError` — Creates an `.Eof` prompt error.
+- `pub fun PromptError.InvalidConfig(message: String) -> PromptError` — Creates an `.InvalidConfig` prompt error.
+- `pub fun PromptError.Io(message: String) -> PromptError` — Creates an `.IoError` prompt error.
+- `pub fun PromptError.ToString(self) -> String`
+- `pub enum PromptStatus { Active Submitted Cancelled }` — Lifecycle state of an interactive prompt state machine.
+- `pub fun PromptStatus.ToString(self) -> String`
+- `pub struct FuzzyMatch { pub itemIndex: I64 pub score: I64 pub positions: List[I64] }` — Scored fuzzy match for a single candidate item, including matched character indices.
+- `pub struct FuzzyMatcher { /* private fields */ }` — Precomputed ASCII-folded query pattern and reusable scratch buffers for repeated candidate scoring.
+- `pub fun FuzzyMatcher.New(query: String) -> FuzzyMatcher` — Compiles `query` once for reuse across many candidate strings.
+- `pub fun FuzzyMatcher.QueryLen(self) -> I64` — Returns the number of codepoints in the compiled query.
+- `pub fun FuzzyMatcher.MatchPrepared(self, candChars: List[U32], candFold: List[U32], itemIndex: I64) -> Option[FuzzyMatch]` — Scores a candidate using precomputed candidate codepoint buffers (zero decoding allocation).
+- `pub fun FuzzyMatcher.Match(var self, candidate: String, itemIndex: I64) -> Option[FuzzyMatch]` — Scores `candidate`, reusing internal scratch buffers across calls.
+- `pub fun FuzzyMatchScore(query: String, candidate: String, itemIndex: I64) -> Option[FuzzyMatch]` — Computes a fuzzy match score and matched UTF-8 character positions for `query` against `candidate`.
+- `pub fun HighlightMatch(text: String, positions: List[I64], theme: Theme) -> String` — Renders `text` with characters at `positions` styled via `theme.FormatMatch`.
+- `pub struct FuzzySelect { /* private fields */ }` — Interactive fuzzy-filtering single-choice prompt with live highlighted matches.
+- `pub fun FuzzySelect.New(message: String, items: List[String]) -> FuzzySelect` — Creates a new `FuzzySelect` prompt over `items`.
+- `pub fun FuzzySelect.WithInitialQuery(self, query: String) -> FuzzySelect` — Pre-populates the fuzzy search query and immediately filters matches.
+- `pub fun FuzzySelect.WithPlaceholder(self, placeholder: String) -> FuzzySelect` — Sets the placeholder text shown when the filter query is empty.
+- `pub fun FuzzySelect.WithPageSize(self, size: I64) -> FuzzySelect` — Sets the maximum number of visible filtered items in the viewport (clamped to >= 1).
+- `pub fun FuzzySelect.WithTheme(self, theme: Theme) -> FuzzySelect` — Applies a custom `Theme` to this prompt.
+- `pub fun FuzzySelect.Status(self) -> PromptStatus` — Returns the current lifecycle status.
+- `pub fun FuzzySelect.Query(self) -> String` — Returns the current search query string.
+- `pub fun FuzzySelect.FilteredCount(self) -> I64` — Returns the number of currently matching items.
+- `pub fun FuzzySelect.FilteredIndices(self) -> List[I64]` — Returns the original item indices of all currently matching items in ranked order.
+- `pub fun FuzzySelect.ActiveMatch(self) -> Option[FuzzyMatch]` — Returns the currently highlighted match metadata, if any item matches.
+- `pub fun FuzzySelect.SelectedOriginalIndex(self) -> Option[I64]` — Returns the original index of the currently highlighted (or submitted) item.
+- `pub fun FuzzySelect.HandleKey(var self, key: KeyEvent) -> PromptStatus` — Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+- `pub fun FuzzySelect.Render(self) -> String` — Renders the prompt header, live filter line, and highlighted candidate viewport.
+- `pub fun FuzzySelect.Result(self) -> Result[I64,PromptError]` — Returns the original index of the selected item or a `PromptError`.
+- `pub fun FuzzySelect.RunWithKeys(var self, keys: List[KeyEvent]) -> Result[I64,PromptError]` — Drives the prompt with a deterministic sequence of `KeyEvent`s.
+- `pub fun FuzzySelect.RunWithBytes(var self, raw: Slice[U8]) -> Result[I64,PromptError]` — Drives the prompt with raw VT100/UTF-8 input bytes.
+- `pub struct TextBuffer { /* private fields */ }` — Mutable UTF-8 character buffer with an editable cursor position.
+- `pub fun TextBuffer.New(initial: String) -> TextBuffer` — Creates a new `TextBuffer` initialized with `initial` and the cursor at the end.
+- `pub fun TextBuffer.NewWithCursor(initial: String, cursor: I64) -> TextBuffer` — Creates a new `TextBuffer` with `initial` and cursor clamped to `[0, charLen]`.
+- `pub fun TextBuffer.Clear(var self)` — Clears the buffer and resets the cursor to `0`.
+- `pub fun TextBuffer.Len(self) -> I64` — Returns the number of UTF-8 characters in the buffer.
+- `pub fun TextBuffer.Cursor(self) -> I64` — Returns the current cursor position (0-based character index).
+- `pub fun TextBuffer.SetCursor(var self, pos: I64)` — Moves the cursor to `pos`, clamped to `[0, Len()]`.
+- `pub fun TextBuffer.Text(self) -> String` — Returns the buffer contents as a `String`.
+- `pub fun TextBuffer.Insert(var self, ch: String)` — Inserts UTF-8 string `ch` at the cursor and advances the cursor.
+- `pub fun TextBuffer.Backspace(var self) -> Bool` — Deletes the character before the cursor, returning `true` if modified.
+- `pub fun TextBuffer.Delete(var self) -> Bool` — Deletes the character at the cursor, returning `true` if modified.
+- `pub fun TextBuffer.MoveLeft(var self)` — Moves the cursor one character to the left.
+- `pub fun TextBuffer.MoveRight(var self)` — Moves the cursor one character to the right.
+- `pub fun TextBuffer.MoveHome(var self)` — Moves the cursor to the start of the buffer.
+- `pub fun TextBuffer.MoveEnd(var self)` — Moves the cursor to the end of the buffer.
+- `pub fun TextBuffer.ClearBeforeCursor(var self)` — Deletes all characters before the cursor.
+- `pub fun TextBuffer.ClearAfterCursor(var self)` — Deletes all characters after the cursor.
+- `pub fun TextBuffer.DeletePrevWord(var self)` — Deletes the word immediately before the cursor.
+- `pub fun TextBuffer.HandleEditKey(var self, key: KeyEvent) -> Bool` — Applies editing key events (`Char`, `Space`, `Paste`, arrows, `Home`/`End`, `Ctrl` shortcuts).
+- `pub struct Input { /* private fields */ }` — Single-line text input prompt with default value, placeholder, cursor editing, and validation.
+- `pub fun Input.New(message: String) -> Input` — Creates a new `Input` prompt with the given prompt `message`.
+- `pub fun Input.WithDefault(self, value: String) -> Input` — Sets the fallback value returned when the user submits an empty input.
+- `pub fun Input.WithPlaceholder(self, placeholder: String) -> Input` — Sets a dimmed placeholder shown while the input buffer is empty.
+- `pub fun Input.WithInitial(self, initial: String) -> Input` — Pre-populates the editable text buffer with `initial`.
+- `pub fun Input.WithInitialCursor(self, initial: String, cursor: I64) -> Input` — Pre-populates the buffer with `initial` and places the cursor at character index `cursor`.
+- `pub fun Input.WithCursor(self, cursor: I64) -> Input` — Places the cursor at character index `cursor` (clamped to `[0, len]`).
+- `pub fun Input.WithTheme(self, theme: Theme) -> Input` — Applies a custom `Theme` to this prompt.
+- `pub fun Input.WithValidator(self, validator: Func(String)->Option[String]) -> Input` — Attaches a validation closure returning `.None` when valid or `.Some(errorMessage)` when invalid.
+- `pub fun Input.Status(self) -> PromptStatus` — Returns the current lifecycle status.
+- `pub fun Input.Value(self) -> String` — Returns the current buffer text (or submitted value once submitted).
+- `pub fun Input.Cursor(self) -> I64` — Returns the current UTF-8 character cursor position in the buffer.
+- `pub fun Input.ErrorMessage(self) -> String` — Returns the active validation error message, or `""` if none.
+- `pub fun Input.HandleKey(var self, key: KeyEvent) -> PromptStatus` — Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+- `pub fun Input.Render(self) -> String` — Renders the prompt's current visual frame.
+- `pub fun Input.Result(self) -> Result[String,PromptError]` — Returns the submitted string, `.Err(.Cancelled)` if cancelled, or `.Err(.Eof)` if still active.
+- `pub fun Input.RunWithKeys(var self, keys: List[KeyEvent]) -> Result[String,PromptError]` — Drives the prompt with a deterministic sequence of `KeyEvent`s.
+- `pub fun Input.RunWithBytes(var self, raw: Slice[U8]) -> Result[String,PromptError]` — Drives the prompt with raw VT100/UTF-8 input bytes.
+- `pub enum PasswordEcho { Masked(String) Hidden }` — Echo mode for `Password` prompts.
+- `pub struct Password { /* private fields */ }` — Masked or hidden password prompt with optional confirmation phase and validator.
+- `pub fun Password.New(message: String) -> Password` — Creates a new masked `Password` prompt (`*` mask by default).
+- `pub fun Password.WithMask(self, mask: String) -> Password` — Uses `mask` (e.g. `"*"` or `"•"`) for each typed character.
+- `pub fun Password.Hidden(self) -> Password` — Disables echo completely so password length is not revealed.
+- `pub fun Password.WithConfirmation(self, confirmMessage: String, mismatchMessage: String) -> Password` — Requires the user to re-enter the password for confirmation.
+- `pub fun Password.WithTheme(self, theme: Theme) -> Password` — Applies a custom `Theme` to this prompt.
+- `pub fun Password.WithValidator(self, validator: Func(String)->Option[String]) -> Password` — Attaches a validator called on the entered password before confirmation/submission.
+- `pub fun Password.IsConfirming(self) -> Bool` — Returns `true` when currently awaiting the confirmation re-entry.
+- `pub fun Password.Status(self) -> PromptStatus` — Returns the current lifecycle status.
+- `pub fun Password.ErrorMessage(self) -> String` — Returns the active validation or mismatch error message.
+- `pub fun Password.HandleKey(var self, key: KeyEvent) -> PromptStatus` — Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+- `pub fun Password.Render(self) -> String` — Renders the prompt without ever exposing plaintext password bytes.
+- `pub fun Password.Result(self) -> Result[String,PromptError]` — Returns the submitted password or a `PromptError`.
+- `pub fun Password.RunWithKeys(var self, keys: List[KeyEvent]) -> Result[String,PromptError]` — Drives the password prompt with a deterministic sequence of `KeyEvent`s.
+- `pub fun Password.RunWithBytes(var self, raw: Slice[U8]) -> Result[String,PromptError]` — Drives the password prompt with raw VT100/UTF-8 input bytes.
+- `pub enum KeyEvent { Char(String) Enter Tab BackTab Space Backspace Delete Esc Up Down Left Right Home End PageUp PageDown CtrlA CtrlC CtrlD CtrlE CtrlK CtrlL CtrlU CtrlW Alt(String) Paste(String) Unknown(String) }` — Normalized terminal key event emitted by `KeyDecoder`.
+- `pub fun KeyEvent.ToString(self) -> String`
+- `pub fun KeyEquals(a: KeyEvent, b: KeyEvent) -> Bool` — Returns `true` if two `KeyEvent` values represent the exact same key.
+- `pub struct KeyDecoder { /* private fields */ }` — Streaming VT100/ANSI and UTF-8 byte decoder.
+- `pub fun KeyDecoder.New() -> KeyDecoder` — Creates a new `KeyDecoder` in its initial ground state.
+- `pub fun KeyDecoder.DecodeAll(bytes: Slice[U8]) -> List[KeyEvent]` — Decodes a complete byte slice into key events, flushing any trailing state.
+- `pub fun KeyDecoder.DecodeString(raw: String) -> List[KeyEvent]` — Decodes a raw UTF-8/ANSI string into key events.
+- `pub fun KeyDecoder.FeedBytes(var self, bytes: Slice[U8]) -> List[KeyEvent]` — Feeds a byte slice into the streaming decoder and returns all complete events.
+- `pub fun KeyDecoder.FeedByte(var self, b: U8) -> List[KeyEvent]` — Feeds a single byte into the decoder and returns zero or more decoded `KeyEvent`s.
+- `pub fun KeyDecoder.Flush(var self) -> List[KeyEvent]` — Flushes any pending incomplete escape or UTF-8 sequence.
+- `pub fun Input.Run[R, W](var self, var reader: R, var writer: W) -> Result[String,PromptError]` — Runs this `Input` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun RunInput[R, W](var p: Input, var reader: R, var writer: W) -> Result[String,PromptError]` — Runs an `Input` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun Password.Run[R, W](var self, var reader: R, var writer: W) -> Result[String,PromptError]` — Runs this `Password` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun RunPassword[R, W](var p: Password, var reader: R, var writer: W) -> Result[String,PromptError]` — Runs a `Password` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun Confirm.Run[R, W](var self, var reader: R, var writer: W) -> Result[Bool,PromptError]` — Runs this `Confirm` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun RunConfirm[R, W](var p: Confirm, var reader: R, var writer: W) -> Result[Bool,PromptError]` — Runs a `Confirm` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun Select.Run[R, W](var self, var reader: R, var writer: W) -> Result[I64,PromptError]` — Runs this `Select` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun RunSelect[R, W](var p: Select, var reader: R, var writer: W) -> Result[I64,PromptError]` — Runs a `Select` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun MultiSelect.Run[R, W](var self, var reader: R, var writer: W) -> Result[List[I64],PromptError]` — Runs this `MultiSelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun RunMultiSelect[R, W](var p: MultiSelect, var reader: R, var writer: W) -> Result[List[I64],PromptError]` — Runs a `MultiSelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun FuzzySelect.Run[R, W](var self, var reader: R, var writer: W) -> Result[I64,PromptError]` — Runs this `FuzzySelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub fun RunFuzzySelect[R, W](var p: FuzzySelect, var reader: R, var writer: W) -> Result[I64,PromptError]` — Runs a `FuzzySelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
+- `pub struct Select { /* private fields */ }` — Interactive single-choice list prompt with viewport paging and keyboard shortcuts.
+- `pub fun Select.New(message: String, items: List[String]) -> Select` — Creates a new `Select` prompt for `items`.
+- `pub fun Select.WithDefault(self, index: I64) -> Select` — Sets the initially highlighted item index (clamped to valid bounds).
+- `pub fun Select.WithPageSize(self, size: I64) -> Select` — Sets the maximum number of visible items rendered in the viewport (clamped to >= 1).
+- `pub fun Select.WithVimKeys(self, enabled: Bool) -> Select` — Enables or disables `j`/`k` vim-style vertical navigation (enabled by default).
+- `pub fun Select.WithTheme(self, theme: Theme) -> Select` — Applies a custom `Theme` to this prompt.
+- `pub fun Select.Status(self) -> PromptStatus` — Returns the current lifecycle status.
+- `pub fun Select.Cursor(self) -> I64` — Returns the currently highlighted item index.
+- `pub fun Select.ScrollOffset(self) -> I64` — Returns the current viewport scroll offset.
+- `pub fun Select.SelectedItem(self) -> Option[String]` — Returns the currently highlighted (or submitted) item text, if available.
+- `pub fun Select.HandleKey(var self, key: KeyEvent) -> PromptStatus` — Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+- `pub fun Select.Render(self) -> String` — Renders the prompt header and visible viewport of choices.
+- `pub fun Select.Result(self) -> Result[I64,PromptError]` — Returns the selected item index or a `PromptError`.
+- `pub fun Select.RunWithKeys(var self, keys: List[KeyEvent]) -> Result[I64,PromptError]` — Drives the prompt with a deterministic sequence of `KeyEvent`s.
+- `pub fun Select.RunWithBytes(var self, raw: Slice[U8]) -> Result[I64,PromptError]` — Drives the prompt with raw VT100/UTF-8 input bytes.
+- `pub struct MultiSelect { /* private fields */ }` — Interactive multi-choice checkbox prompt with `Space` toggle, `a` select-all, and min/max validation.
+- `pub fun MultiSelect.New(message: String, items: List[String]) -> MultiSelect` — Creates a new `MultiSelect` prompt with all items initially unchecked.
+- `pub fun MultiSelect.WithDefaults(self, indices: List[I64]) -> MultiSelect` — Pre-selects the given 0-based item `indices` (ignoring out-of-range indices).
+- `pub fun MultiSelect.WithPageSize(self, size: I64) -> MultiSelect` — Sets the maximum number of visible items in the viewport (clamped to >= 1).
+- `pub fun MultiSelect.WithMin(self, min: I64) -> MultiSelect` — Sets the minimum number of items required to submit.
+- `pub fun MultiSelect.WithMax(self, max: I64) -> MultiSelect` — Sets the maximum number of items allowed (`< 0` means unlimited).
+- `pub fun MultiSelect.WithVimKeys(self, enabled: Bool) -> MultiSelect` — Enables or disables `j`/`k` vim-style navigation (enabled by default).
+- `pub fun MultiSelect.WithTheme(self, theme: Theme) -> MultiSelect` — Applies a custom `Theme` to this prompt.
+- `pub fun MultiSelect.Status(self) -> PromptStatus` — Returns the current lifecycle status.
+- `pub fun MultiSelect.ErrorMessage(self) -> String` — Returns the current active validation error message, or `""`.
+- `pub fun MultiSelect.SelectedCount(self) -> I64` — Returns the count of currently checked items.
+- `pub fun MultiSelect.SelectedIndices(self) -> List[I64]` — Returns the sorted list of currently selected 0-based indices.
+- `pub fun MultiSelect.SelectedItems(self) -> List[String]` — Returns the labels of currently selected items in order.
+- `pub fun MultiSelect.HandleKey(var self, key: KeyEvent) -> PromptStatus` — Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+- `pub fun MultiSelect.Render(self) -> String` — Renders the prompt header, checkboxes, viewport indicators, and validation errors.
+- `pub fun MultiSelect.Result(self) -> Result[List[I64],PromptError]` — Returns the sorted list of selected item indices or a `PromptError`.
+- `pub fun MultiSelect.RunWithKeys(var self, keys: List[KeyEvent]) -> Result[List[I64],PromptError]` — Drives the prompt with a deterministic sequence of `KeyEvent`s.
+- `pub fun MultiSelect.RunWithBytes(var self, raw: Slice[U8]) -> Result[List[I64],PromptError]` — Drives the prompt with raw VT100/UTF-8 input bytes.
+- `pub fun RawModeEnterCommand() -> String` — Returns the legacy shell command string used to switch a Unix TTY into raw/cbreak mode.
+- `pub fun RawModeRestoreCommand() -> String` — Returns the legacy shell command string used to restore cooked terminal input mode.
+- `pub fun TryEnterRawTerminalMode() -> Bool` — Switches a Unix TTY into raw/cbreak mode for interactive prompts.
+- `pub fun RestoreTerminalMode()` — Restores the terminal input mode after a prompt finishes, is cancelled, or fails.
+- `pub fun TryDisableTerminalEcho() -> Bool` — Backwards-compatible alias that switches a Unix TTY into raw mode (no echo, no line buffering).
+- `pub fun RestoreTerminalEcho()` — Backwards-compatible alias that restores terminal mode after a prompt.
+- `pub fun Input.Prompt(var self) -> Result[String,PromptError]` — Runs this `Input` prompt interactively on process `stdin` and `stdout`.
+- `pub fun Password.Prompt(var self) -> Result[String,PromptError]` — Runs this `Password` prompt interactively on process `stdin` and `stdout`.
+- `pub fun Confirm.Prompt(var self) -> Result[Bool,PromptError]` — Runs this `Confirm` prompt interactively on process `stdin` and `stdout`.
+- `pub fun Select.Prompt(var self) -> Result[I64,PromptError]` — Runs this `Select` prompt interactively on process `stdin` and `stdout`.
+- `pub fun MultiSelect.Prompt(var self) -> Result[List[I64],PromptError]` — Runs this `MultiSelect` prompt interactively on process `stdin` and `stdout`.
+- `pub fun FuzzySelect.Prompt(var self) -> Result[I64,PromptError]` — Runs this `FuzzySelect` prompt interactively on process `stdin` and `stdout`.
+- `pub struct Theme { pub noColor: Bool pub promptPrefix: String pub successPrefix: String pub cancelPrefix: String pub errorPrefix: String pub pointer: String pub checked: String pub unchecked: String pub maskChar: String pub prefixStyle: String pub successStyle: String pub cancelStyle: String pub errorStyle: String pub promptStyle: String pub hintStyle: String pub valueStyle: String pub activeStyle: String pub matchStyle: String }` — Customizable styling and glyph theme for interactive prompts.
+- `pub fun Theme.Default() -> Theme` — Returns the default colored Unicode theme.
+- `pub fun Theme.NoColor() -> Theme` — Returns the Unicode theme with ANSI colors disabled (`noColor = true`).
+- `pub fun Theme.Plain() -> Theme` — Returns a plain ASCII theme with ANSI colors disabled, ideal for logs and simple terminals.
+- `pub fun Theme.WithNoColor(self, enabled: Bool) -> Theme` — Returns a copy of this theme with `noColor` toggled.
+- `pub fun Theme.Style(self, code: String, text: String) -> String` — Applies ANSI SGR style `code` to `text` unless `noColor` is set or `code` is empty.
+- `pub fun Theme.FormatPrefix(self, status: PromptStatus) -> String`
+- `pub fun Theme.FormatPrompt(self, text: String) -> String`
+- `pub fun Theme.FormatHint(self, text: String) -> String`
+- `pub fun Theme.FormatValue(self, text: String) -> String`
+- `pub fun Theme.FormatActive(self, text: String) -> String`
+- `pub fun Theme.FormatError(self, message: String) -> String`
+- `pub fun Theme.FormatMatch(self, text: String) -> String`
+- `pub fun AnsiClearLine() -> String` — Returns the ANSI escape sequence to clear the current line and move to column 0.
+- `pub fun AnsiClearToEnd() -> String` — Returns the ANSI escape sequence to clear from the cursor to the end of the screen.
+- `pub fun AnsiCursorUp(n: I64) -> String` — Returns the ANSI escape sequence to move the cursor up by `n` lines (`""` if `n <= 0`).
+- `pub fun AnsiCursorDown(n: I64) -> String` — Returns the ANSI escape sequence to move the cursor down by `n` lines (`""` if `n <= 0`).
+- `pub fun AnsiCursorRight(n: I64) -> String` — Returns the ANSI escape sequence to move the cursor right by `n` columns (`""` if `n <= 0`).
+- `pub fun AnsiCursorLeft(n: I64) -> String` — Returns the ANSI escape sequence to move the cursor left by `n` columns (`""` if `n <= 0`).
+- `pub fun AnsiCursorHide() -> String` — Returns the ANSI escape sequence to hide the terminal cursor.
+- `pub fun AnsiCursorShow() -> String` — Returns the ANSI escape sequence to show the terminal cursor.
+- `pub fun StripAnsi(s: String) -> String` — Strips ANSI CSI escape sequences (`ESC [ ... final`) from `s`.
+- `pub fun CountLines(rendered: String) -> I64` — Counts the number of display lines in `rendered` (minimum `1` for non-empty strings, `0` for empty).
+- `pub fun RenderFrame(prevLines: I64, content: String) -> String` — Builds an incremental terminal frame update that rewinds `prevLines` and renders `content`.
+- `pub fun CodepointDisplayWidth(cp: U32) -> I64` — Returns the terminal cell width (0, 1, or 2) of Unicode scalar value `cp`.
+- `pub fun DisplayWidth(s: String) -> I64` — Returns the display column width of `s` accounting for wide CJK/emoji characters and combining marks.
+- `pub fun TruncateDisplayWidth(s: String, maxCols: I64) -> String` — Truncates `s` to at most `maxCols` display columns without splitting a wide character.
+- `pub fun TruncateDisplayWidthEllipsis(s: String, maxCols: I64, ellipsis: String) -> String` — Truncates `s` to at most `maxCols` display columns, appending `ellipsis` when truncated.
+- `pub fun PadToDisplayWidth(s: String, width: I64) -> String` — Pads `s` with trailing spaces until it reaches `width` display columns.
+- `pub fun RenderFrameDiff(prevLines: I64, prevContent: String, nextContent: String) -> String` — Builds a minimal terminal frame diff from `prevContent` to `nextContent`.
+- `pub struct ScreenBuffer { /* private fields */ }` — Stateful screen buffer that emits minimal ANSI diffs between consecutive rendered frames.
+- `pub fun ScreenBuffer.New() -> ScreenBuffer` — Creates a new empty `ScreenBuffer`.
+- `pub fun ScreenBuffer.Reset(var self)` — Resets the screen buffer to the pristine (no previous frame) state.
+- `pub fun ScreenBuffer.PrevLines(self) -> I64` — Returns the number of display lines in the last rendered frame.
+- `pub fun ScreenBuffer.NextFrame(var self, content: String) -> String` — Computes the minimal diff from the previous frame to `content`, updates state, and returns the ANSI payload.
+- `pub fun ScreenBuffer.NextFinalFrame(var self, content: String) -> String` — Computes the minimal diff for the final frame and appends a trailing newline.
+
