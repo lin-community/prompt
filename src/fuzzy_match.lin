@@ -1,0 +1,251 @@
+//! Fuzzy subsequence/substring matcher, scoring, and highlight rendering.
+
+import core.sort
+
+/// Scored fuzzy match for a single candidate item, including matched character indices.
+pub struct FuzzyMatch {
+	pub itemIndex: I64
+	pub score: I64
+	pub positions: List[I64]
+}
+
+fun FoldAsciiCodepoint(cp: U32) -> U32 {
+	if cp >= b'A' as U32 && cp <= b'Z' as U32 { return cp + 32 as U32 }
+	cp
+}
+
+fun IsWordSepCp(cp: U32) -> Bool {
+	cp == b' ' as U32 || cp == b'-' as U32 || cp == b'_' as U32 || cp == b'/' as U32 || cp == b'.' as U32 || cp == b':' as U32
+}
+
+fun IsAsciiUpperCp(cp: U32) -> Bool {
+	cp >= b'A' as U32 && cp <= b'Z' as U32
+}
+
+fun IsAsciiLowerCp(cp: U32) -> Bool {
+	cp >= b'a' as U32 && cp <= b'z' as U32
+}
+
+/// Decodes `s` into UTF-8 codepoints, appending them to `out`.
+fun DecodeCodepoints(s: String, out: List[U32]) {
+	let n = s.Len()
+	var i: I64 = 0
+	for i < n {
+		let b0 = s.ByteAt(i) as U32
+		if b0 < 0x80 as U32 {
+			out.Push(b0)
+			i += 1
+		} else if b0 >= 0xC2 as U32 && b0 <= 0xDF as U32 && i + 1 < n {
+			let b1 = s.ByteAt(i + 1) as U32
+			out.Push((b0 & 0x1F as U32) << 6 as U32 | b1 & 0x3F as U32)
+			i += 2
+		} else if b0 >= 0xE0 as U32 && b0 <= 0xEF as U32 && i + 2 < n {
+			let b1 = s.ByteAt(i + 1) as U32
+			let b2 = s.ByteAt(i + 2) as U32
+			out.Push((b0 & 0x0F as U32) << 12 as U32 | (b1 & 0x3F as U32) << 6 as U32 | b2 & 0x3F as U32)
+			i += 3
+		} else if b0 >= 0xF0 as U32 && b0 <= 0xF4 as U32 && i + 3 < n {
+			let b1 = s.ByteAt(i + 1) as U32
+			let b2 = s.ByteAt(i + 2) as U32
+			let b3 = s.ByteAt(i + 3) as U32
+			out.Push((b0 & 0x07 as U32) << 18 as U32 | (b1 & 0x3F as U32) << 12 as U32 | (b2 & 0x3F as U32) << 6 as U32 | b3 & 0x3F as U32)
+			i += 4
+		} else {
+			// Preserve malformed/truncated byte as its own codepoint.
+			out.Push(b0)
+			i += 1
+		}
+	}
+}
+
+/// Precomputed ASCII-folded query pattern and reusable scratch buffers for repeated candidate scoring.
+pub struct FuzzyMatcher {
+	queryChars: List[U32]
+	queryFold: List[U32]
+	candChars: List[U32]
+	candFold: List[U32]
+}
+
+def FuzzyMatcher {
+	/// Compiles `query` once for reuse across many candidate strings.
+	pub fun New(query: String) -> FuzzyMatcher {
+		let qChars: List[U32] = []
+		DecodeCodepoints(query, qChars)
+		let qFold: List[U32] = []
+		var i: I64 = 0
+		for i < qChars.Len() {
+			qFold.Push(FoldAsciiCodepoint(qChars[i]))
+			i += 1
+		}
+		FuzzyMatcher{
+			queryChars: qChars
+			queryFold: qFold
+			candChars: []
+			candFold: []
+		}
+	}
+
+	/// Returns the number of codepoints in the compiled query.
+	pub fun QueryLen(self) -> I64 {
+		self.queryChars.Len()
+	}
+
+	/// Scores a candidate using precomputed candidate codepoint buffers (zero decoding allocation).
+	pub fun MatchPrepared(self, candChars: List[U32], candFold: List[U32], itemIndex: I64) -> ?FuzzyMatch {
+		let qFold = self.queryFold
+		let qLen = qFold.Len()
+		if qLen == 0 {
+			return .Some(FuzzyMatch{ itemIndex: itemIndex; score: 0; positions: [] })
+		}
+		let cLen = candFold.Len()
+		if qLen > cLen { return .None }
+
+		// Fast path: check exact case-insensitive substring match first for highest natural score.
+		var bestSubStart: I64 = -1
+		var bestSubScore: I64 = -1000000
+		let maxStart = cLen - qLen
+		var s: I64 = 0
+		for s <= maxStart {
+			var ok = true
+			var k: I64 = 0
+			for k < qLen {
+				if candFold[s + k] != qFold[k] {
+					ok = false
+					break
+				}
+				k += 1
+			}
+			if ok {
+				var sc: I64 = 100 + qLen * 16
+				if s == 0 {
+					sc += 40
+				} else if IsWordSepCp(candChars[s - 1]) || IsAsciiLowerCp(candChars[s - 1]) && IsAsciiUpperCp(candChars[s]) {
+					sc += 25
+				}
+				sc -= s * 2
+				sc -= cLen - qLen
+				if sc > bestSubScore {
+					bestSubScore = sc
+					bestSubStart = s
+				}
+			}
+			s += 1
+		}
+
+		if bestSubStart >= 0 {
+			let pos: List[I64] = []
+			var k: I64 = 0
+			for k < qLen {
+				pos.Push(bestSubStart + k)
+				k += 1
+			}
+			return .Some(FuzzyMatch{ itemIndex: itemIndex; score: bestSubScore; positions: pos })
+		}
+
+		// General subsequence match with boundary-aware lookahead.
+		let positions: List[I64] = []
+		var score: I64 = 0
+		var cIdx: I64 = 0
+		var prevMatch: I64 = -2
+		var qIdx: I64 = 0
+
+		for qIdx < qLen {
+			let target = qFold[qIdx]
+			var chosen: I64 = -1
+			var chosenBonus: I64 = -1000000
+			let remainingNeeded = qLen - qIdx - 1
+			let limit = cLen - remainingNeeded
+
+			var scan = cIdx
+			for scan < limit {
+				if candFold[scan] == target {
+					var bonus: I64 = 10
+					if scan == prevMatch + 1 {
+						bonus += 20
+					}
+					if scan == 0 {
+						bonus += 18
+					} else if IsWordSepCp(candChars[scan - 1]) {
+						bonus += 15
+					} else if IsAsciiLowerCp(candChars[scan - 1]) && IsAsciiUpperCp(candChars[scan]) {
+						bonus += 12
+					}
+					if prevMatch >= 0 && scan > prevMatch + 1 {
+						bonus -= scan - prevMatch - 1
+					}
+					if chosen < 0 || bonus > chosenBonus {
+						chosen = scan
+						chosenBonus = bonus
+					}
+				}
+				scan += 1
+			}
+
+			if chosen < 0 { return .None }
+			positions.Push(chosen)
+			score += chosenBonus
+			prevMatch = chosen
+			cIdx = chosen + 1
+			qIdx += 1
+		}
+
+		score -= cLen - qLen
+		.Some(FuzzyMatch{ itemIndex: itemIndex; score: score; positions: positions })
+	}
+
+	/// Scores `candidate`, reusing internal scratch buffers across calls.
+	pub fun Match(var self, candidate: String, itemIndex: I64) -> ?FuzzyMatch {
+		self.candChars.Clear()
+		self.candFold.Clear()
+		DecodeCodepoints(candidate, self.candChars)
+		var i: I64 = 0
+		for i < self.candChars.Len() {
+			self.candFold.Push(FoldAsciiCodepoint(self.candChars[i]))
+			i += 1
+		}
+		self.MatchPrepared(self.candChars, self.candFold, itemIndex)
+	}
+}
+
+/// Computes a fuzzy match score and matched UTF-8 character positions for `query` against `candidate`.
+///
+/// Prefers contiguous substrings, prefix matches, and word-boundary / camelCase starts.
+/// Returns `.None` if `query` is not a case-insensitive subsequence of `candidate`.
+pub fun FuzzyMatchScore(query: String, candidate: String, itemIndex: I64) -> ?FuzzyMatch {
+	var matcher = FuzzyMatcher.New(query)
+	matcher.Match(candidate, itemIndex)
+}
+
+/// Renders `text` with characters at `positions` styled via `theme.FormatMatch`.
+pub fun HighlightMatch(text: String, positions: List[I64], theme: Theme) -> String {
+	if positions.Len() == 0 { return text }
+	let chars = SplitUtf8Chars(text)
+	let sb = StringBuilder.New()
+	var posIdx: I64 = 0
+	var i: I64 = 0
+	for i < chars.Len() {
+		if posIdx < positions.Len() && positions[posIdx] == i {
+			sb.Append(theme.FormatMatch(chars[i]))
+			posIdx += 1
+		} else {
+			sb.Append(chars[i])
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun CompareFuzzyMatches(a: FuzzyMatch, b: FuzzyMatch) -> Ordering {
+	if a.score != b.score {
+		return if a.score > b.score { .Less } else { .Greater }
+	}
+	if a.itemIndex < b.itemIndex { return .Less }
+	if a.itemIndex > b.itemIndex { return .Greater }
+	.Equal
+}
+
+fun SortMatchesDesc(var matches: List[FuzzyMatch]) {
+	if matches.Len() <= 1 { return }
+	var view = matches.SubMut(0, matches.Len())
+	sort.SortBy[MutListView[FuzzyMatch], FuzzyMatch](var view, CompareFuzzyMatches)
+}

@@ -1,0 +1,420 @@
+//! Multi-choice `MultiSelect` prompt state machine with checkbox toggling and min/max validation.
+
+/// Interactive multi-choice checkbox prompt with `Space` toggle, `a` select-all, and min/max validation.
+pub struct MultiSelect {
+	message: String
+	items: List[String]
+	selected: List[Bool]
+	cursor: I64
+	pageSize: I64
+	scrollOffset: I64
+	minSelections: I64
+	maxSelections: I64
+	vimKeys: Bool
+	theme: Theme
+	status: PromptStatus
+	errorMsg: String
+}
+
+def MultiSelect {
+	/// Creates a new `MultiSelect` prompt with all items initially unchecked.
+	pub fun New(message: String, items: List[String]) -> MultiSelect {
+		let flags: List[Bool] = []
+		var i: I64 = 0
+		for i < items.Len() {
+			flags.Push(false)
+			i += 1
+		}
+		MultiSelect{
+			message: message
+			items: CloneStrings(items)
+			selected: flags
+			cursor: 0
+			pageSize: 10
+			scrollOffset: 0
+			minSelections: 0
+			maxSelections: -1
+			vimKeys: true
+			theme: Theme.Default()
+			status: .Active
+			errorMsg: ""
+		}
+	}
+
+	/// Pre-selects the given 0-based item `indices` (ignoring out-of-range indices).
+
+	pub fun WithDefaults(self, indices: List[I64]) -> MultiSelect {
+		var next = self
+		let flags: List[Bool] = []
+		var i: I64 = 0
+		for i < next.items.Len() {
+			flags.Push(false)
+			i += 1
+		}
+		var j: I64 = 0
+		for j < indices.Len() {
+			let idx = indices[j]
+			if idx >= 0 && idx < flags.Len() {
+				flags[idx] = true
+			}
+			j += 1
+		}
+		next.selected = flags
+		next
+	}
+
+	/// Sets the maximum number of visible items in the viewport (clamped to >= 1).
+
+	pub fun WithPageSize(self, size: I64) -> MultiSelect {
+		var next = self
+		next.pageSize = if size <= 0 { 1 } else { size }
+		next.scrollOffset = AdjustScroll(next.cursor, next.scrollOffset, next.pageSize, next.items.Len())
+		next
+	}
+
+	/// Sets the minimum number of items required to submit.
+
+	pub fun WithMin(self, min: I64) -> MultiSelect {
+		var next = self
+		next.minSelections = if min < 0 { 0 } else { min }
+		next
+	}
+
+	/// Sets the maximum number of items allowed (`< 0` means unlimited).
+
+	pub fun WithMax(self, max: I64) -> MultiSelect {
+		var next = self
+		next.maxSelections = max
+		next
+	}
+
+	/// Enables or disables `j`/`k` vim-style navigation (enabled by default).
+
+	pub fun WithVimKeys(self, enabled: Bool) -> MultiSelect {
+		var next = self
+		next.vimKeys = enabled
+		next
+	}
+
+	/// Applies a custom `Theme` to this prompt.
+
+	pub fun WithTheme(self, theme: Theme) -> MultiSelect {
+		var next = self
+		next.theme = theme
+		next
+	}
+
+	/// Returns the current lifecycle status.
+
+	pub fun Status(self) -> PromptStatus {
+		self.status
+	}
+
+	/// Returns the current active validation error message, or `""`.
+
+	pub fun ErrorMessage(self) -> String {
+		self.errorMsg
+	}
+
+	/// Returns the count of currently checked items.
+
+	pub fun SelectedCount(self) -> I64 {
+		var count: I64 = 0
+		var i: I64 = 0
+		for i < self.selected.Len() {
+			if self.selected[i] {
+				count += 1
+			}
+			i += 1
+		}
+		count
+	}
+
+	/// Returns the sorted list of currently selected 0-based indices.
+
+	pub fun SelectedIndices(self) -> List[I64] {
+		let out: List[I64] = []
+		var i: I64 = 0
+		for i < self.selected.Len() {
+			if self.selected[i] {
+				out.Push(i)
+			}
+			i += 1
+		}
+		out
+	}
+
+	/// Returns the labels of currently selected items in order.
+
+	pub fun SelectedItems(self) -> List[String] {
+		let out: List[String] = []
+		var i: I64 = 0
+		for i < self.selected.Len() {
+			if self.selected[i] {
+				out.Push(self.items[i])
+			}
+			i += 1
+		}
+		out
+	}
+
+	fun MoveTo(var self, idx: I64) {
+		let n = self.items.Len()
+		if n == 0 { return }
+		var clamped = idx
+		if clamped < 0 {
+			clamped = 0
+		}
+		if clamped >= n {
+			clamped = n - 1
+		}
+		self.cursor = clamped
+		self.scrollOffset = AdjustScroll(self.cursor, self.scrollOffset, self.pageSize, n)
+	}
+
+	fun MoveUp(var self) {
+		let n = self.items.Len()
+		if n == 0 { return }
+		if self.cursor <= 0 {
+			self.MoveTo(n - 1)
+		} else {
+			self.MoveTo(self.cursor - 1)
+		}
+	}
+
+	fun MoveDown(var self) {
+		let n = self.items.Len()
+		if n == 0 { return }
+		if self.cursor + 1 >= n {
+			self.MoveTo(0)
+		} else {
+			self.MoveTo(self.cursor + 1)
+		}
+	}
+
+	fun ToggleCurrent(var self) {
+		if self.cursor < 0 || self.cursor >= self.selected.Len() { return }
+		if self.selected[self.cursor] {
+			self.selected[self.cursor] = false
+			self.errorMsg = ""
+		} else {
+			if self.maxSelections >= 0 && self.SelectedCount() >= self.maxSelections {
+				self.errorMsg = "Select at most " + self.maxSelections.ToString() + " item(s)"
+				return
+			}
+			self.selected[self.cursor] = true
+			self.errorMsg = ""
+		}
+	}
+
+	fun ToggleAll(var self) {
+		let n = self.selected.Len()
+		if n == 0 { return }
+		let targetMax = if self.maxSelections >= 0 && self.maxSelections < n { self.maxSelections } else { n }
+		let current = self.SelectedCount()
+		var i: I64 = 0
+		if current >= targetMax {
+			for i < n {
+				self.selected[i] = false
+				i += 1
+			}
+		} else {
+			var chosen: I64 = 0
+			for i < n {
+				if chosen < targetMax {
+					self.selected[i] = true
+					chosen += 1
+				} else {
+					self.selected[i] = false
+				}
+				i += 1
+			}
+		}
+		self.errorMsg = ""
+	}
+
+	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
+
+	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
+		if self.status != .Active { return self.status }
+		match key {
+			.Esc => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlC => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.CtrlD => {
+				self.status = .Cancelled
+				return .Cancelled
+			}
+			.Up => {
+				self.MoveUp()
+				return .Active
+			}
+			.Down => {
+				self.MoveDown()
+				return .Active
+			}
+			.PageUp => {
+				self.MoveTo(self.cursor - self.pageSize)
+				return .Active
+			}
+			.PageDown => {
+				self.MoveTo(self.cursor + self.pageSize)
+				return .Active
+			}
+			.Home => {
+				self.MoveTo(0)
+				return .Active
+			}
+			.End => {
+				self.MoveTo(self.items.Len() - 1)
+				return .Active
+			}
+			.Space => {
+				self.ToggleCurrent()
+				return .Active
+			}
+			.Enter => {
+				let count = self.SelectedCount()
+				if count < self.minSelections {
+					self.errorMsg = "Select at least " + self.minSelections.ToString() + " item(s)"
+					return .Active
+				}
+				if self.maxSelections >= 0 && count > self.maxSelections {
+					self.errorMsg = "Select at most " + self.maxSelections.ToString() + " item(s)"
+					return .Active
+				}
+				self.errorMsg = ""
+				self.status = .Submitted
+				return .Submitted
+			}
+			.Char(ch) => {
+				if self.vimKeys && ch == "k" {
+					self.MoveUp()
+				} else if self.vimKeys && ch == "j" {
+					self.MoveDown()
+				} else if ch == "a" || ch == "A" {
+					self.ToggleAll()
+				}
+				return .Active
+			}
+			_ => .Active
+		}
+	}
+
+	/// Renders the prompt header, checkboxes, viewport indicators, and validation errors.
+
+	pub fun Render(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.theme.FormatPrefix(self.status))
+		sb.Append(" ")
+		sb.Append(self.theme.FormatPrompt(self.message))
+
+		match self.status {
+			.Submitted => {
+				let labels = self.SelectedItems()
+				sb.Append(" ")
+				if labels.Len() == 0 {
+					sb.Append(self.theme.FormatHint("(none)"))
+				} else {
+					let joined = StringBuilder.New()
+					var i: I64 = 0
+					for i < labels.Len() {
+						if i > 0 {
+							joined.Append(", ")
+						}
+						joined.Append(labels[i])
+						i += 1
+					}
+					sb.Append(self.theme.FormatValue(joined.Build()))
+				}
+			}
+			.Cancelled => {
+				sb.Append(" ")
+				sb.Append(self.theme.FormatHint("cancelled"))
+			}
+			.Active => {
+				let n = self.items.Len()
+				let start = self.scrollOffset
+				let end = if start + self.pageSize < n { start + self.pageSize } else { n }
+				if start > 0 {
+					sb.Append("\n  ")
+					sb.Append(self.theme.FormatHint("↑ " + start.ToString() + " more"))
+				}
+				let padLen = SplitUtf8Chars(self.theme.pointer).Len()
+				var i = start
+				for i < end {
+					sb.Append("\n")
+					let boxGlyph = if self.selected[i] { self.theme.checked } else { self.theme.unchecked }
+					if i == self.cursor {
+						sb.Append(self.theme.FormatActive(self.theme.pointer + " " + boxGlyph + " " + self.items[i]))
+					} else {
+						sb.Append(Spaces(padLen))
+						sb.Append(" ")
+						sb.Append(boxGlyph)
+						sb.Append(" ")
+						sb.Append(self.items[i])
+					}
+					i += 1
+				}
+				if end < n {
+					sb.Append("\n  ")
+					sb.Append(self.theme.FormatHint("↓ " + (n - end).ToString() + " more"))
+				}
+				if self.errorMsg.Len() > 0 {
+					sb.Append("\n")
+					sb.Append(self.theme.FormatError(self.errorMsg))
+				}
+			}
+		}
+		sb.Build()
+	}
+
+	fun ValidateConfig(self) -> Unit ! PromptError {
+		if self.items.Len() == 0 && self.minSelections > 0 {
+			return .Err(PromptError.InvalidConfig("multi-select min exceeds available items"))
+		}
+		if self.maxSelections >= 0 && self.minSelections > self.maxSelections {
+			return .Err(PromptError.InvalidConfig("multi-select min exceeds max"))
+		}
+		if self.minSelections > self.items.Len() {
+			return .Err(PromptError.InvalidConfig("multi-select min exceeds item count"))
+		}
+		.Ok(.())
+	}
+
+	/// Returns the sorted list of selected item indices or a `PromptError`.
+
+	pub fun Result(self) -> List[I64] ! PromptError {
+		try self.ValidateConfig()
+		match self.status {
+			.Submitted => .Ok(self.SelectedIndices())
+			.Cancelled => .Err(PromptError.Cancelled())
+			.Active => .Err(PromptError.Eof())
+		}
+	}
+
+	/// Drives the prompt with a deterministic sequence of `KeyEvent`s.
+
+	pub fun RunWithKeys(var self, keys: List[KeyEvent]) -> List[I64] ! PromptError {
+		try self.ValidateConfig()
+		var i: I64 = 0
+		for i < keys.Len() {
+			let st = self.HandleKey(keys[i])
+			if st != .Active { break }
+			i += 1
+		}
+		self.Result()
+	}
+
+	/// Drives the prompt with raw VT100/UTF-8 input bytes.
+
+	pub fun RunWithBytes(var self, raw: Slice[U8]) -> List[I64] ! PromptError {
+		let keys = KeyDecoder.DecodeAll(raw)
+		self.RunWithKeys(keys)
+	}
+}

@@ -1,6 +1,6 @@
 [package]
 name = "prompt"
-version = "0.1.5"
+version = "0.1.6"
 lin = ">=0.21.0"
 entry = "src"
 description = "Pure-Lin interactive CLI prompts and TUI components (Input, Password, Confirm, Select, MultiSelect, FuzzySelect) with VT100/ANSI key decoding and headless testing."

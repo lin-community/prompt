@@ -14,6 +14,7 @@ import std.process
 ///
 /// `std.process.Command` executes `stty` directly via argv (never through a shell),
 /// so this string is passed back verbatim as a single argument without quoting concerns.
+// SAFETY: Mutable global state for the process's single controlling TTY stack; only accessed via PushSavedTerminalMode/PopSavedTerminalMode and callers must serialize enter/restore calls.
 unsafe var gSavedTerminalModes: List[String] = []
 
 /// Returns the legacy shell command string used to switch a Unix TTY into raw/cbreak mode.
@@ -53,12 +54,14 @@ fun TrimAsciiWhitespace(s: String) -> String {
 }
 
 fun PushSavedTerminalMode(mode: String) {
+	// SAFETY: Callers serialize terminal-mode enter/restore on the controlling TTY; pushes a `stty -g` snapshot onto gSavedTerminalModes.
 	unsafe {
 		gSavedTerminalModes.Push(mode)
 	}
 }
 
 fun PopSavedTerminalMode() -> ?String {
+	// SAFETY: Callers serialize terminal-mode enter/restore on the controlling TTY; checks Len() before indexing gSavedTerminalModes[n - 1] and popping.
 	unsafe {
 		let n = gSavedTerminalModes.Len()
 		if n == 0 { return .None }
