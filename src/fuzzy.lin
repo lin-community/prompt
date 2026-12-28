@@ -19,15 +19,18 @@ pub struct FuzzySelect {
 }
 
 fun PrepareItemCodepoints(items: List[String]) -> struct(List[List[U32]], List[List[U32]]) {
-	let charsList: List[List[U32]] = []
-	let foldList: List[List[U32]] = []
+	let n = items.Len()
+	let charsList = List[List[U32]].WithCapacity(n)
+	let foldList = List[List[U32]].WithCapacity(n)
 	var i: I64 = 0
-	for i < items.Len() {
-		let cs: List[U32] = []
-		DecodeCodepoints(items[i], cs)
-		let fs: List[U32] = []
+	for i < n {
+		let s = items[i]
+		let cs = List[U32].WithCapacity(s.Len())
+		DecodeCodepoints(s, cs)
+		let cn = cs.Len()
+		let fs = List[U32].WithCapacity(cn)
 		var j: I64 = 0
-		for j < cs.Len() {
+		for j < cn {
 			fs.Push(FoldAsciiCodepoint(cs[j]))
 			j += 1
 		}
@@ -159,16 +162,23 @@ def FuzzySelect {
 
 	fun RecomputeMatches(var self) {
 		let q = self.query.Text()
-		var found: List[FuzzyMatch] = []
-		let matcher = FuzzyMatcher.New(q)
-		var i: I64 = 0
-		for i < self.items.Len() {
-			if let .Some(m) = matcher.MatchPrepared(self.itemChars[i], self.itemFold[i], i) {
-				found.Push(m)
+		let n = self.items.Len()
+		var found = List[FuzzyMatch].WithCapacity(n)
+		if q.Len() == 0 {
+			var i: I64 = 0
+			for i < n {
+				found.Push(FuzzyMatch{ itemIndex: i; score: 0; positions: [] })
+				i += 1
 			}
-			i += 1
-		}
-		if q.Len() > 0 {
+		} else {
+			let matcher = FuzzyMatcher.New(q)
+			var i: I64 = 0
+			for i < n {
+				if let .Some(m) = matcher.MatchPrepared(self.itemChars[i], self.itemFold[i], i) {
+					found.Push(m)
+				}
+				i += 1
+			}
 			SortMatchesDesc(var found)
 		}
 		self.matches = found

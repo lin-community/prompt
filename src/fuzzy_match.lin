@@ -140,7 +140,7 @@ def FuzzyMatcher {
 		}
 
 		if bestSubStart >= 0 {
-			let pos: List[I64] = []
+			let pos = List[I64].WithCapacity(qLen)
 			var k: I64 = 0
 			for k < qLen {
 				pos.Push(bestSubStart + k)
@@ -150,7 +150,7 @@ def FuzzyMatcher {
 		}
 
 		// General subsequence match with boundary-aware lookahead.
-		let positions: List[I64] = []
+		let positions = List[I64].WithCapacity(qLen)
 		var score: I64 = 0
 		var cIdx: I64 = 0
 		var prevMatch: I64 = -2
