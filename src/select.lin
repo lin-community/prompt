@@ -11,7 +11,9 @@ fun CloneStrings(items: List[String]) -> List[String] {
 }
 
 fun AdjustScroll(cursor: I64, scrollOffset: I64, pageSize: I64, total: I64) -> I64 {
-	if total <= 0 || pageSize <= 0 || total <= pageSize { return 0 }
+	if total <= 0 || pageSize <= 0 || total <= pageSize {
+		return 0
+	}
 	var off = scrollOffset
 	if cursor < off {
 		off = cursor
@@ -29,7 +31,9 @@ fun AdjustScroll(cursor: I64, scrollOffset: I64, pageSize: I64, total: I64) -> I
 }
 
 fun Spaces(n: I64) -> String {
-	if n <= 0 { return "" }
+	if n <= 0 {
+		return ""
+	}
 	let sb = StringBuilder.New()
 	var i: I64 = 0
 	for i < n {
@@ -136,13 +140,17 @@ def Select {
 			.Submitted => self.submittedIndex
 			_ => self.cursor
 		}
-		if idx < 0 || idx >= self.items.Len() { return .None }
+		if idx < 0 || idx >= self.items.Len() {
+			return .None
+		}
 		.Some(self.items[idx])
 	}
 
 	fun MoveTo(var self, idx: I64) {
 		let n = self.items.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		var clamped = idx
 		if clamped < 0 {
 			clamped = 0
@@ -156,7 +164,9 @@ def Select {
 
 	fun MoveUp(var self) {
 		let n = self.items.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		if self.cursor <= 0 {
 			self.MoveTo(n - 1)
 		} else {
@@ -166,7 +176,9 @@ def Select {
 
 	fun MoveDown(var self) {
 		let n = self.items.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		if self.cursor + 1 >= n {
 			self.MoveTo(0)
 		} else {
@@ -177,7 +189,9 @@ def Select {
 	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
 
 	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
-		if self.status != .Active { return self.status }
+		if self.status != .Active {
+			return self.status
+		}
 		match key {
 			.Esc => {
 				self.status = .Cancelled
@@ -216,13 +230,17 @@ def Select {
 				return .Active
 			}
 			.Enter => {
-				if self.items.Len() == 0 { return .Active }
+				if self.items.Len() == 0 {
+					return .Active
+				}
 				self.submittedIndex = self.cursor
 				self.status = .Submitted
 				return .Submitted
 			}
 			.Space => {
-				if self.items.Len() == 0 { return .Active }
+				if self.items.Len() == 0 {
+					return .Active
+				}
 				self.submittedIndex = self.cursor
 				self.status = .Submitted
 				return .Submitted
@@ -274,7 +292,11 @@ def Select {
 					return sb.Build()
 				}
 				let start = self.scrollOffset
-				let end = if start + self.pageSize < n { start + self.pageSize } else { n }
+				let end = if start + self.pageSize < n {
+					start + self.pageSize
+				} else {
+					n
+				}
 				if start > 0 {
 					sb.Append("\n  ")
 					sb.Append(self.theme.FormatHint("↑ " + start.ToString() + " more"))
@@ -323,7 +345,9 @@ def Select {
 		var i: I64 = 0
 		for i < keys.Len() {
 			let st = self.HandleKey(keys[i])
-			if st != .Active { break }
+			if st != .Active {
+				break
+			}
 			i += 1
 		}
 		self.Result()

@@ -2,7 +2,11 @@
 
 import std.io
 
-fun WriteScreenFrame[W](var writer: W, var screen: ScreenBuffer, content: String) -> Unit ! PromptError where W: io.Writer {
+fun WriteScreenFrame[W](
+	var writer: W,
+	var screen: ScreenBuffer,
+	content: String,
+) -> Unit ! PromptError where W: io.Writer {
 	let frame = screen.NextFrame(content)
 	match io.WriteString(var writer, frame) {
 		.Ok(_) => .Ok(.())
@@ -10,7 +14,11 @@ fun WriteScreenFrame[W](var writer: W, var screen: ScreenBuffer, content: String
 	}
 }
 
-fun WriteScreenFinalFrame[W](var writer: W, var screen: ScreenBuffer, content: String) -> Unit ! PromptError where W: io.Writer {
+fun WriteScreenFinalFrame[W](
+	var writer: W,
+	var screen: ScreenBuffer,
+	content: String,
+) -> Unit ! PromptError where W: io.Writer {
 	let frame = screen.NextFinalFrame(content)
 	match io.WriteString(var writer, frame) {
 		.Ok(_) => .Ok(.())
@@ -64,7 +72,9 @@ def Input {
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
-				if st != .Active { break }
+				if st != .Active {
+					break
+				}
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
@@ -78,7 +88,11 @@ def Input {
 }
 
 /// Runs an `Input` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-pub fun RunInput[R, W](var p: Input, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
+pub fun RunInput[R, W](
+	var p: Input,
+	var reader: R,
+	var writer: W,
+) -> String ! PromptError where R: io.Reader, W: io.Writer {
 	p.Run(var reader, var writer)
 }
 
@@ -96,7 +110,9 @@ def Password {
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
-				if st != .Active { break }
+				if st != .Active {
+					break
+				}
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
@@ -110,7 +126,11 @@ def Password {
 }
 
 /// Runs a `Password` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-pub fun RunPassword[R, W](var p: Password, var reader: R, var writer: W) -> String ! PromptError where R: io.Reader, W: io.Writer {
+pub fun RunPassword[R, W](
+	var p: Password,
+	var reader: R,
+	var writer: W,
+) -> String ! PromptError where R: io.Reader, W: io.Writer {
 	p.Run(var reader, var writer)
 }
 
@@ -128,7 +148,9 @@ def Confirm {
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
-				if st != .Active { break }
+				if st != .Active {
+					break
+				}
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
@@ -142,7 +164,11 @@ def Confirm {
 }
 
 /// Runs a `Confirm` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-pub fun RunConfirm[R, W](var p: Confirm, var reader: R, var writer: W) -> Bool ! PromptError where R: io.Reader, W: io.Writer {
+pub fun RunConfirm[R, W](
+	var p: Confirm,
+	var reader: R,
+	var writer: W,
+) -> Bool ! PromptError where R: io.Reader, W: io.Writer {
 	p.Run(var reader, var writer)
 }
 
@@ -163,7 +189,9 @@ def Select {
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
-				if st != .Active { break }
+				if st != .Active {
+					break
+				}
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
@@ -177,13 +205,21 @@ def Select {
 }
 
 /// Runs a `Select` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-pub fun RunSelect[R, W](var p: Select, var reader: R, var writer: W) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
+pub fun RunSelect[R, W](
+	var p: Select,
+	var reader: R,
+	var writer: W,
+) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
 	p.Run(var reader, var writer)
 }
 
 def MultiSelect {
 	/// Runs this `MultiSelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-	pub fun Run[R, W](var self, var reader: R, var writer: W) -> List[I64] ! PromptError where R: io.Reader, W: io.Writer {
+	pub fun Run[R, W](
+		var self,
+		var reader: R,
+		var writer: W,
+	) -> List[I64] ! PromptError where R: io.Reader, W: io.Writer {
 		try self.ValidateConfig()
 		var dec = KeyDecoder.New()
 		let buf: List[U8] = []
@@ -196,7 +232,9 @@ def MultiSelect {
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
-				if st != .Active { break }
+				if st != .Active {
+					break
+				}
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
@@ -210,7 +248,11 @@ def MultiSelect {
 }
 
 /// Runs a `MultiSelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-pub fun RunMultiSelect[R, W](var p: MultiSelect, var reader: R, var writer: W) -> List[I64] ! PromptError where R: io.Reader, W: io.Writer {
+pub fun RunMultiSelect[R, W](
+	var p: MultiSelect,
+	var reader: R,
+	var writer: W,
+) -> List[I64] ! PromptError where R: io.Reader, W: io.Writer {
 	p.Run(var reader, var writer)
 }
 
@@ -231,7 +273,9 @@ def FuzzySelect {
 			var k: I64 = 0
 			for k < events.Len() {
 				let st = self.HandleKey(events[k])
-				if st != .Active { break }
+				if st != .Active {
+					break
+				}
 				k += 1
 			}
 			if self.Status() != .Active || n == 0 {
@@ -245,6 +289,10 @@ def FuzzySelect {
 }
 
 /// Runs a `FuzzySelect` prompt interactively against arbitrary `std.io.Reader` and `std.io.Writer` streams.
-pub fun RunFuzzySelect[R, W](var p: FuzzySelect, var reader: R, var writer: W) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
+pub fun RunFuzzySelect[R, W](
+	var p: FuzzySelect,
+	var reader: R,
+	var writer: W,
+) -> I64 ! PromptError where R: io.Reader, W: io.Writer {
 	p.Run(var reader, var writer)
 }

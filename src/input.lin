@@ -112,7 +112,9 @@ def Input {
 	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
 
 	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
-		if self.status != .Active { return self.status }
+		if self.status != .Active {
+			return self.status
+		}
 		match key {
 			.Esc => {
 				self.status = .Cancelled
@@ -207,7 +209,9 @@ def Input {
 		var i: I64 = 0
 		for i < keys.Len() {
 			let st = self.HandleKey(keys[i])
-			if st != .Active { break }
+			if st != .Active {
+				break
+			}
 			i += 1
 		}
 		self.Result()

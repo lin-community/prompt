@@ -20,8 +20,7 @@ pub fun TryEnterRawTerminalMode() -> Bool {
 }
 
 /// No-op on WASI.
-pub fun RestoreTerminalMode() {
-}
+pub fun RestoreTerminalMode() {}
 
 /// Backwards-compatible alias; returns `false` on WASI.
 pub fun TryDisableTerminalEcho() -> Bool {
@@ -29,8 +28,7 @@ pub fun TryDisableTerminalEcho() -> Bool {
 }
 
 /// Backwards-compatible alias; no-op on WASI.
-pub fun RestoreTerminalEcho() {
-}
+pub fun RestoreTerminalEcho() {}
 
 def Input {
 	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.

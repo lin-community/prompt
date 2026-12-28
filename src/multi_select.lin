@@ -160,7 +160,9 @@ def MultiSelect {
 
 	fun MoveTo(var self, idx: I64) {
 		let n = self.items.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		var clamped = idx
 		if clamped < 0 {
 			clamped = 0
@@ -174,7 +176,9 @@ def MultiSelect {
 
 	fun MoveUp(var self) {
 		let n = self.items.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		if self.cursor <= 0 {
 			self.MoveTo(n - 1)
 		} else {
@@ -184,7 +188,9 @@ def MultiSelect {
 
 	fun MoveDown(var self) {
 		let n = self.items.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		if self.cursor + 1 >= n {
 			self.MoveTo(0)
 		} else {
@@ -193,7 +199,9 @@ def MultiSelect {
 	}
 
 	fun ToggleCurrent(var self) {
-		if self.cursor < 0 || self.cursor >= self.selected.Len() { return }
+		if self.cursor < 0 || self.cursor >= self.selected.Len() {
+			return
+		}
 		if self.selected[self.cursor] {
 			self.selected[self.cursor] = false
 			self.errorMsg = ""
@@ -209,8 +217,14 @@ def MultiSelect {
 
 	fun ToggleAll(var self) {
 		let n = self.selected.Len()
-		if n == 0 { return }
-		let targetMax = if self.maxSelections >= 0 && self.maxSelections < n { self.maxSelections } else { n }
+		if n == 0 {
+			return
+		}
+		let targetMax = if self.maxSelections >= 0 && self.maxSelections < n {
+			self.maxSelections
+		} else {
+			n
+		}
 		let current = self.SelectedCount()
 		var i: I64 = 0
 		if current >= targetMax {
@@ -236,7 +250,9 @@ def MultiSelect {
 	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
 
 	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
-		if self.status != .Active { return self.status }
+		if self.status != .Active {
+			return self.status
+		}
 		match key {
 			.Esc => {
 				self.status = .Cancelled
@@ -340,7 +356,11 @@ def MultiSelect {
 			.Active => {
 				let n = self.items.Len()
 				let start = self.scrollOffset
-				let end = if start + self.pageSize < n { start + self.pageSize } else { n }
+				let end = if start + self.pageSize < n {
+					start + self.pageSize
+				} else {
+					n
+				}
 				if start > 0 {
 					sb.Append("\n  ")
 					sb.Append(self.theme.FormatHint("↑ " + start.ToString() + " more"))
@@ -349,7 +369,11 @@ def MultiSelect {
 				var i = start
 				for i < end {
 					sb.Append("\n")
-					let boxGlyph = if self.selected[i] { self.theme.checked } else { self.theme.unchecked }
+					let boxGlyph = if self.selected[i] {
+						self.theme.checked
+					} else {
+						self.theme.unchecked
+					}
 					if i == self.cursor {
 						sb.Append(self.theme.FormatActive(self.theme.pointer + " " + boxGlyph + " " + self.items[i]))
 					} else {
@@ -405,7 +429,9 @@ def MultiSelect {
 		var i: I64 = 0
 		for i < keys.Len() {
 			let st = self.HandleKey(keys[i])
-			if st != .Active { break }
+			if st != .Active {
+				break
+			}
 			i += 1
 		}
 		self.Result()

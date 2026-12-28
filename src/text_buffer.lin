@@ -108,7 +108,9 @@ def TextBuffer {
 	/// Inserts UTF-8 string `ch` at the cursor and advances the cursor.
 	pub fun Insert(var self, ch: String) {
 		let inserted = SplitUtf8Chars(ch)
-		if inserted.Len() == 0 { return }
+		if inserted.Len() == 0 {
+			return
+		}
 		let next: List[String] = []
 		var i: I64 = 0
 		for i < self.cursor {
@@ -130,7 +132,9 @@ def TextBuffer {
 
 	/// Deletes the character before the cursor, returning `true` if modified.
 	pub fun Backspace(var self) -> Bool {
-		if self.cursor <= 0 { return false }
+		if self.cursor <= 0 {
+			return false
+		}
 		let delIdx = self.cursor - 1
 		let next: List[String] = []
 		var i: I64 = 0
@@ -147,7 +151,9 @@ def TextBuffer {
 
 	/// Deletes the character at the cursor, returning `true` if modified.
 	pub fun Delete(var self) -> Bool {
-		if self.cursor >= self.chars.Len() { return false }
+		if self.cursor >= self.chars.Len() {
+			return false
+		}
 		let delIdx = self.cursor
 		let next: List[String] = []
 		var i: I64 = 0
@@ -187,7 +193,9 @@ def TextBuffer {
 
 	/// Deletes all characters before the cursor.
 	pub fun ClearBeforeCursor(var self) {
-		if self.cursor <= 0 { return }
+		if self.cursor <= 0 {
+			return
+		}
 		let next: List[String] = []
 		var i = self.cursor
 		for i < self.chars.Len() {
@@ -200,7 +208,9 @@ def TextBuffer {
 
 	/// Deletes all characters after the cursor.
 	pub fun ClearAfterCursor(var self) {
-		if self.cursor >= self.chars.Len() { return }
+		if self.cursor >= self.chars.Len() {
+			return
+		}
 		let next: List[String] = []
 		var i: I64 = 0
 		for i < self.cursor {
@@ -212,7 +222,9 @@ def TextBuffer {
 
 	/// Deletes the word immediately before the cursor.
 	pub fun DeletePrevWord(var self) {
-		if self.cursor <= 0 { return }
+		if self.cursor <= 0 {
+			return
+		}
 		var start = self.cursor
 		for start > 0 && self.chars[start - 1] == " " {
 			start -= 1

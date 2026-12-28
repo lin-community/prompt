@@ -41,8 +41,12 @@ def ChunkedReader {
 
 def ChunkedReader: io.Reader {
 	pub fun Read(var self, buf: List[U8], max: I64) -> I64 ! io.IoError {
-		if max < 0 { return .Err(io.IoError.New(.InvalidInput, "negative max")) }
-		if max == 0 || self.pos >= self.data.Len() { return .Ok(0) }
+		if max < 0 {
+			return .Err(io.IoError.New(.InvalidInput, "negative max"))
+		}
+		if max == 0 || self.pos >= self.data.Len() {
+			return .Ok(0)
+		}
 		var take = self.data.Len() - self.pos
 		if take > self.chunkSize {
 			take = self.chunkSize
@@ -90,7 +94,11 @@ fun TestKeyDecoderEscapesAndUtf8(t: ^testing.Test) {
 	let raw = "\x1B[A\x1B[B\x1B[C\x1B[D\x1B[H\x1B[F\x1B[5~\x1B[6~\x1B[3~\x1B[Z\r\n\t \x7F\x03\x04\x15\x17a中🚀\x1B"
 	let evs = KeyDecoder.DecodeString(raw)
 
-	let expected: List[String] = ["Up", "Down", "Right", "Left", "Home", "End", "PageUp", "PageDown", "Delete", "BackTab", "Enter", "Tab", "Space", "Backspace", "CtrlC", "CtrlD", "CtrlU", "CtrlW", "Char(a)", "Char(中)", "Char(🚀)", "Esc"]
+	let expected: List[String] = [
+		"Up", "Down", "Right", "Left", "Home", "End", "PageUp", "PageDown", "Delete", "BackTab",
+		"Enter", "Tab", "Space", "Backspace", "CtrlC", "CtrlD", "CtrlU", "CtrlW", "Char(a)",
+		"Char(中)", "Char(🚀)", "Esc",
+	]
 	t.Equal(evs.Len(), expected.Len())
 	var i: I64 = 0
 	for i < expected.Len() {
@@ -145,7 +153,10 @@ fun TestThemeAndAnsiHelpers(t: ^testing.Test) {
 @Test
 fun TestInputEditingDefaultValidationAndUtf8(t: ^testing.Test) {
 	// Default value on empty Enter
-	var p1 = Input.New("Project name:").WithDefault("demo-app").WithPlaceholder("enter name").WithTheme(Theme.Plain())
+	var p1 = Input.New("Project name:")
+		.WithDefault("demo-app")
+		.WithPlaceholder("enter name")
+		.WithTheme(Theme.Plain())
 	t.Assert(p1.Render().Contains("(demo-app)"))
 	t.Assert(p1.Render().Contains("enter name"))
 	match p1.RunWithKeys([.Enter]) {
@@ -155,11 +166,19 @@ fun TestInputEditingDefaultValidationAndUtf8(t: ^testing.Test) {
 	t.Equal(p1.Render(), "v Project name: demo-app")
 
 	// Cursor movement, middle insertion, UTF-8 editing, Delete, Backspace, CtrlW, CtrlU
-	var p2 = Input.New("Greeting:").WithTheme(Theme.NoColor()).WithValidator((val: String) => {
-		if val.Len() < 3 { return Option[String].Some("too short") }
-		Option[String].None
-	})
-	let res2 = p2.RunWithKeys([.Char("a"), .Enter, .Char("b"), .Backspace, .CtrlU, .Char("你"), .Char("世"), .Left, .Char("好"), .End, .Char("界"), .Home, .Delete, .Char("你"), .Space, .Char("x"), .Char("y"), .CtrlW, .Backspace, .Enter])
+	var p2 = Input.New("Greeting:")
+		.WithTheme(Theme.NoColor())
+		.WithValidator((val: String) => {
+			if val.Len() < 3 {
+				return Option[String].Some("too short")
+			}
+			Option[String].None
+		})
+	let res2 = p2.RunWithKeys([
+		.Char("a"), .Enter, .Char("b"), .Backspace, .CtrlU, .Char("你"), .Char("世"), .Left,
+		.Char("好"), .End, .Char("界"), .Home, .Delete, .Char("你"), .Space, .Char("x"),
+		.Char("y"), .CtrlW, .Backspace, .Enter,
+	])
 	// fails validator ("too short")
 	// removes "你" -> "好世界"
 	// restores "你好世界"
@@ -171,10 +190,14 @@ fun TestInputEditingDefaultValidationAndUtf8(t: ^testing.Test) {
 	}
 
 	// Verify validator error appears in Render() before correction
-	var pErr = Input.New("Email:").WithTheme(Theme.Plain()).WithValidator((val: String) => {
-		if !val.Contains("@") { return Option[String].Some("must contain @") }
-		Option[String].None
-	})
+	var pErr = Input.New("Email:")
+		.WithTheme(Theme.Plain())
+		.WithValidator((val: String) => {
+			if !val.Contains("@") {
+				return Option[String].Some("must contain @")
+			}
+			Option[String].None
+		})
 	t.Equal(pErr.HandleKey(.Char("a")).ToString(), "active")
 	t.Equal(pErr.HandleKey(.Enter).ToString(), "active")
 	t.Equal(pErr.ErrorMessage(), "must contain @")
@@ -191,10 +214,16 @@ fun TestInputEditingDefaultValidationAndUtf8(t: ^testing.Test) {
 
 @Test
 fun TestPasswordMaskHiddenValidatorAndConfirm(t: ^testing.Test) {
-	var pw = Password.New("Password:").WithMask("*").WithTheme(Theme.Plain()).WithValidator((val: String) => {
-		if val.Len() < 4 { return Option[String].Some("min 4 chars") }
-		Option[String].None
-	}).WithConfirmation("Confirm password:", "Mismatch!")
+	var pw = Password.New("Password:")
+		.WithMask("*")
+		.WithTheme(Theme.Plain())
+		.WithValidator((val: String) => {
+			if val.Len() < 4 {
+				return Option[String].Some("min 4 chars")
+			}
+			Option[String].None
+		})
+		.WithConfirmation("Confirm password:", "Mismatch!")
 
 	// First attempt too short
 	_ = pw.HandleKey(.Char("a"))
@@ -332,7 +361,11 @@ fun TestSelectNavigationPagingAndShortcuts(t: ^testing.Test) {
 @Test
 fun TestMultiSelectToggleSelectAllAndMinMax(t: ^testing.Test) {
 	let items: List[String] = ["HTTP", "TLS", "Metrics", "Tracing"]
-	var ms = MultiSelect.New("Enable features:", items).WithDefaults([0]).WithMin(2).WithMax(3).WithTheme(Theme.Plain())
+	var ms = MultiSelect.New("Enable features:", items)
+		.WithDefaults([0])
+		.WithMin(2)
+		.WithMax(3)
+		.WithTheme(Theme.Plain())
 
 	// Initially only HTTP (0) selected; Enter fails min=2 validation
 	t.Equal(ms.HandleKey(.Enter).ToString(), "active")
@@ -383,7 +416,9 @@ fun TestMultiSelectToggleSelectAllAndMinMax(t: ^testing.Test) {
 
 @Test
 fun TestFuzzySelectScoringFilteringAndHighlighting(t: ^testing.Test) {
-	let items: List[String] = ["apple_pie", "banana_bread", "foo_bar", "foobar", "file_browser", "zz_f_x_b_zz"]
+	let items: List[String] = [
+		"apple_pie", "banana_bread", "foo_bar", "foobar", "file_browser", "zz_f_x_b_zz",
+	]
 
 	// Verify FuzzyMatchScore prefers exact prefix/substring over scattered subsequence
 	let mExact = FuzzyMatchScore("fb", "foo_bar", 2)
@@ -535,13 +570,13 @@ fun TestTextBufferExportAndCursorPresets(t: ^testing.Test) {
 		.Err(_) => t.Assert(false)
 	}
 
-	var inp2 = Input.New("x:").WithInitial("hi").WithCursor(-5)
+	let inp2 = Input.New("x:").WithInitial("hi").WithCursor(-5)
 	t.Equal(inp2.Cursor(), 0)
-	var inp3 = Input.New("x:").WithInitial("hi").WithCursor(99)
+	let inp3 = Input.New("x:").WithInitial("hi").WithCursor(99)
 	t.Equal(inp3.Cursor(), 2)
 
 	// Password initial buffer via exported TextBuffer
-	var tb2 = TextBuffer.New("ab")
+	let tb2 = TextBuffer.New("ab")
 	t.Equal(tb2.Len(), 2)
 	t.Equal(tb2.Text(), "ab")
 }
@@ -699,7 +734,9 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 	t.Assert(restore.Contains("echo"))
 	t.Assert(restore.Contains("icanon"))
 
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
 
 	// Mock `stty` with a PATH shim: capture original state via `-g`, enter raw mode,
 	// then verify restore passes the exact saved state (not a hardcoded reset).
@@ -720,7 +757,8 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 		_ = fs.RemoveAll(dir2)
 	}
 
-	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo \"" + savedState + "\"\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
+	let script = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath + "\"\n" + #"if [ "$1" = "-g" ]; then\#n"# +
+		"  echo \"" + savedState + "\"\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(sttyPath, script)
 	_ = ChmodExecutable(sttyPath)
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
@@ -756,7 +794,8 @@ fun TestRawTerminalModeCommandsAndRestore(t: ^testing.Test) {
 	t.Assert(logAfterFallbackRestore.Contains("\necho icanon isig\n"))
 
 	// When `stty -g` fails (e.g. non-TTY), entering still works and restore falls back safely.
-	let fallbackScript = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath2 + "\"\n" + "if [ \"$1\" = \"-g\" ]; then exit 1; fi\n" + "exit 0\n"
+	let fallbackScript = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath2 + "\"\n" +
+		#"if [ "$1" = "-g" ]; then exit 1; fi\#n"# + "exit 0\n"
 	_ = fs.WriteText(sttyPath2, fallbackScript)
 	_ = ChmodExecutable(sttyPath2)
 	_ = os.SetEnv("PATH", dir2 + ":" + prevPath)
@@ -775,7 +814,9 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 	// Two-level nested TryEnter/Restore must restore in LIFO order: the inner
 	// restore returns the state captured by the inner enter, and the outer restore
 	// returns the original state captured by the outer enter (as two nested prompts do).
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
 	let prevPath = os.Env("PATH")
 	let dir = t.TempDir() + "/lin_prompt_nested"
 	let logPath = dir + "/log.txt"
@@ -785,7 +826,10 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 		_ = fs.RemoveAll(dir)
 	}
 
-	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  n=$(cat \"" + dir + "/count\" 2>/dev/null || echo 0)\n" + "  echo $((n+1)) > \"" + dir + "/count\"\n" + "  if [ \"$n\" = \"0\" ]; then echo outerMode; else echo innerMode; fi\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
+	let script = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath + "\"\n" + #"if [ "$1" = "-g" ]; then\#n"# +
+		"  n=$(cat \"" + dir + "/count\" 2>/dev/null || echo 0)\n" + "  echo $((n+1)) > \"" + dir +
+		"/count\"\n" + #"  if [ "$n" = "0" ]; then echo outerMode; else echo innerMode; fi\#n"# +
+		"  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
 	_ = ChmodExecutable(dir + "/stty")
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
@@ -795,7 +839,8 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 	RestoreTerminalMode()
 	RestoreTerminalMode()
 	let log = fs.ReadText(logPath) ?? ""
-	let expected = "-g\n-echo -icanon min 1 time 0 -isig\n" + "-g\n-echo -icanon min 1 time 0 -isig\n" + "innerMode\nouterMode\n"
+	let expected = "-g\n-echo -icanon min 1 time 0 -isig\n" + "-g\n-echo -icanon min 1 time 0 -isig\n" +
+		"innerMode\nouterMode\n"
 	t.Equal(log, expected)
 }
 
@@ -803,7 +848,9 @@ fun TestTwoLevelNestedTerminalModeRestoresLifo(t: ^testing.Test) {
 fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 	// A failed raw-mode switch must pop the state it just captured. Otherwise the
 	// next Restore would restore that stale capture instead of the cooked fallback.
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
 	let prevPath = os.Env("PATH")
 	let dir = t.TempDir() + "/lin_prompt_failed_enter"
 	let logPath = dir + "/log.txt"
@@ -813,7 +860,9 @@ fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 		_ = fs.RemoveAll(dir)
 	}
 
-	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo staleMode\n" + "  exit 0\n" + "fi\n" + "case \"$*\" in\n" + "  *-icanon*) exit 1;;\n" + "esac\n" + "exit 0\n"
+	let script = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath + "\"\n" + #"if [ "$1" = "-g" ]; then\#n"# +
+		"  echo staleMode\n" + "  exit 0\n" + "fi\n" + #"case "$*" in\#n"# +
+		"  *-icanon*) exit 1;;\n" + "esac\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
 	_ = ChmodExecutable(dir + "/stty")
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
@@ -830,7 +879,9 @@ fun TestFailedTerminalModeEnterPopsSavedState(t: ^testing.Test) {
 fun TestTerminalModeRestoreFallsBackWhenSavedRestoreFails(t: ^testing.Test) {
 	// If restoring the exact saved mode fails, RestoreTerminalMode falls back to
 	// cooked defaults rather than leaving the terminal in raw mode.
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
 	let prevPath = os.Env("PATH")
 	let dir = t.TempDir() + "/lin_prompt_restore_fail"
 	let logPath = dir + "/log.txt"
@@ -840,7 +891,9 @@ fun TestTerminalModeRestoreFallsBackWhenSavedRestoreFails(t: ^testing.Test) {
 		_ = fs.RemoveAll(dir)
 	}
 
-	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  echo savedMode\n" + "  exit 0\n" + "fi\n" + "if [ \"$1\" = \"savedMode\" ]; then exit 1; fi\n" + "exit 0\n"
+	let script = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath + "\"\n" + #"if [ "$1" = "-g" ]; then\#n"# +
+		"  echo savedMode\n" + "  exit 0\n" + "fi\n" +
+		#"if [ "$1" = "savedMode" ]; then exit 1; fi\#n"# + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
 	_ = ChmodExecutable(dir + "/stty")
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)
@@ -848,7 +901,13 @@ fun TestTerminalModeRestoreFallsBackWhenSavedRestoreFails(t: ^testing.Test) {
 	t.Assert(TryEnterRawTerminalMode())
 	RestoreTerminalMode()
 	let log = fs.ReadText(logPath) ?? ""
-	let expected = "-g\n-echo -icanon min 1 time 0 -isig\nsavedMode\necho icanon isig\n"
+	let expected = """
+		-g
+		-echo -icanon min 1 time 0 -isig
+		savedMode
+		echo icanon isig
+
+		"""
 	t.Equal(log, expected)
 }
 
@@ -859,7 +918,9 @@ fun TestUnbalancedRepeatedTerminalModeEnterSemantics(t: ^testing.Test) {
 	// that Restore restores the second capture (the raw mode entered by the first),
 	// leaving the first capture pending. The terminal remains raw until a matching
 	// second Restore pops the outer (original) capture.
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
 	let prevPath = os.Env("PATH")
 	let dir = t.TempDir() + "/lin_prompt_unbalanced"
 	let logPath = dir + "/log.txt"
@@ -869,7 +930,10 @@ fun TestUnbalancedRepeatedTerminalModeEnterSemantics(t: ^testing.Test) {
 		_ = fs.RemoveAll(dir)
 	}
 
-	let script = "#!/bin/sh\n" + "echo \"$*\" >> \"" + logPath + "\"\n" + "if [ \"$1\" = \"-g\" ]; then\n" + "  n=$(cat \"" + dir + "/count\" 2>/dev/null || echo 0)\n" + "  echo $((n+1)) > \"" + dir + "/count\"\n" + "  if [ \"$n\" = \"0\" ]; then echo outerMode; else echo innerRawMode; fi\n" + "  exit 0\n" + "fi\n" + "exit 0\n"
+	let script = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath + "\"\n" + #"if [ "$1" = "-g" ]; then\#n"# +
+		"  n=$(cat \"" + dir + "/count\" 2>/dev/null || echo 0)\n" + "  echo $((n+1)) > \"" + dir +
+		"/count\"\n" + #"  if [ "$n" = "0" ]; then echo outerMode; else echo innerRawMode; fi\#n"# +
+		"  exit 0\n" + "fi\n" + "exit 0\n"
 	_ = fs.WriteText(dir + "/stty", script)
 	_ = ChmodExecutable(dir + "/stty")
 	_ = os.SetEnv("PATH", dir + ":" + prevPath)

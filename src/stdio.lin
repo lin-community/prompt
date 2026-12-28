@@ -38,7 +38,7 @@ pub fun RawModeRestoreCommand() -> String {
 }
 
 fun IsAsciiSpaceByte(b: U8) -> Bool {
-	b == 32 || b >= 9 && b <= 13
+	b == 32 || (b >= 9 && b <= 13)
 }
 
 fun TrimAsciiWhitespace(s: String) -> String {
@@ -64,7 +64,9 @@ fun PopSavedTerminalMode() -> ?String {
 	// SAFETY: Callers serialize terminal-mode enter/restore on the controlling TTY; checks Len() before indexing gSavedTerminalModes[n - 1] and popping.
 	unsafe {
 		let n = gSavedTerminalModes.Len()
-		if n == 0 { return .None }
+		if n == 0 {
+			return .None
+		}
 		let mode = gSavedTerminalModes[n - 1]
 		_ = gSavedTerminalModes.Pop()
 		.Some(mode)
@@ -87,9 +89,13 @@ fun CaptureTerminalMode() -> ?String {
 	cmd.Arg("-g")
 	match cmd.Output() {
 		.Ok(out) => {
-			if !out.IsSuccess() { return .None }
+			if !out.IsSuccess() {
+				return .None
+			}
 			let saved = TrimAsciiWhitespace(out.stdout)
-			if saved.Len() == 0 { return .None }
+			if saved.Len() == 0 {
+				return .None
+			}
 			.Some(saved)
 		}
 		.Err(_) => .None
@@ -104,7 +110,9 @@ fun CaptureTerminalMode() -> ?String {
 /// the capture just pushed is popped again, leaving any outer capture intact. Falls
 /// back to no-op (`false`) when stdin is not a TTY or on unsupported platforms.
 pub fun TryEnterRawTerminalMode() -> Bool {
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return false }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return false
+	}
 	var capturedNow = false
 	if let .Some(saved) = CaptureTerminalMode() {
 		PushSavedTerminalMode(saved)
@@ -124,7 +132,9 @@ pub fun TryEnterRawTerminalMode() -> Bool {
 /// the saved state fails. Each successful `TryEnterRawTerminalMode` needs one matching
 /// call; an unbalanced repeated enter is only popped one level at a time.
 pub fun RestoreTerminalMode() {
-	if os.HostOs() == "windows" || os.HostOs() == "wasi" { return }
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
 	match PopSavedTerminalMode() {
 		.Some(saved) => {
 			if !RunStty([saved]) {

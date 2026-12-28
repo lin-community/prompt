@@ -16,7 +16,7 @@ fun MakeBenchItems() -> List[String] {
 fun BenchFuzzyMatcherScore200Items(b: ^testing.Bench) {
 	let items = MakeBenchItems()
 	b.SetBytes(items.Len() * 32)
-	b.Iter(() => {
+	b.Iter { =>
 		var matcher = FuzzyMatcher.New("fh")
 		var total: I64 = 0
 		var i: I64 = 0
@@ -27,19 +27,19 @@ fun BenchFuzzyMatcherScore200Items(b: ^testing.Bench) {
 			i += 1
 		}
 		b.Keep(total)
-	})
+	}
 }
 
 @Bench
 fun BenchFuzzySelectRecompute(b: ^testing.Bench) {
 	let items = MakeBenchItems()
-	b.Iter(() => {
+	b.Iter { =>
 		var fs = FuzzySelect.New("Pick:", items).WithInitialQuery("fh")
 		_ = fs.HandleKey(.CtrlU)
 		_ = fs.HandleKey(.Char("f"))
 		_ = fs.HandleKey(.Char("h"))
 		b.Keep(fs.FilteredCount())
-	})
+	}
 }
 
 @Bench
@@ -47,10 +47,10 @@ fun BenchKeyDecoderDecode(b: ^testing.Bench) {
 	let raw = "\x1B[A\x1B[B\x1B[C\x1B[D\x1B[5~\x1B[6~\x1B[200~pasted text\x1B[201~中🚀\x1Bx\r\n"
 	let bytes = raw.Bytes()
 	b.SetBytes(bytes.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let evs = KeyDecoder.DecodeAll(bytes)
 		b.Keep(evs.Len())
-	})
+	}
 }
 
 @Bench
@@ -67,21 +67,21 @@ fun BenchScreenBufferDiffRedraw(b: ^testing.Bench) {
 		  ✓ item-two
 		  ✓ item-three-edited
 		"""
-	b.Iter(() => {
+	b.Iter { =>
 		var sb = ScreenBuffer.New()
 		_ = sb.NextFrame(base)
 		let frame = sb.NextFrame(updated)
 		b.Keep(frame.Len())
-	})
+	}
 }
 
 @Bench
 fun BenchDisplayWidthTruncate(b: ^testing.Bench) {
 	let s = "你好世界🚀abcdef-中文标题-very-long-line-content"
 	b.SetBytes(s.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let w = DisplayWidth(s)
 		let truncated = TruncateDisplayWidthEllipsis(s, 20, "…")
 		b.Keep(w + truncated.Len())
-	})
+	}
 }

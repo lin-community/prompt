@@ -106,10 +106,18 @@ fun BytesToStr(bytes: List[U8]) -> String {
 }
 
 fun Utf8ExpectedLen(lead: U8) -> I64 {
-	if lead < 0x80 as U8 { return 1 }
-	if lead >= 0xC2 as U8 && lead <= 0xDF as U8 { return 2 }
-	if lead >= 0xE0 as U8 && lead <= 0xEF as U8 { return 3 }
-	if lead >= 0xF0 as U8 && lead <= 0xF4 as U8 { return 4 }
+	if lead < 0x80 as U8 {
+		return 1
+	}
+	if lead >= 0xC2 as U8 && lead <= 0xDF as U8 {
+		return 2
+	}
+	if lead >= 0xE0 as U8 && lead <= 0xEF as U8 {
+		return 3
+	}
+	if lead >= 0xF0 as U8 && lead <= 0xF4 as U8 {
+		return 4
+	}
 	1
 }
 
@@ -130,19 +138,43 @@ fun DecodeCsiSequence(params: List[U8], finalByte: U8) -> KeyEvent {
 		i += 1
 	}
 
-	if finalByte == b'A' { return .Up }
-	if finalByte == b'B' { return .Down }
-	if finalByte == b'C' { return .Right }
-	if finalByte == b'D' { return .Left }
-	if finalByte == b'H' { return .Home }
-	if finalByte == b'F' { return .End }
-	if finalByte == b'Z' { return .BackTab }
+	if finalByte == b'A' {
+		return .Up
+	}
+	if finalByte == b'B' {
+		return .Down
+	}
+	if finalByte == b'C' {
+		return .Right
+	}
+	if finalByte == b'D' {
+		return .Left
+	}
+	if finalByte == b'H' {
+		return .Home
+	}
+	if finalByte == b'F' {
+		return .End
+	}
+	if finalByte == b'Z' {
+		return .BackTab
+	}
 	if finalByte == b'~' {
-		if firstNum == 1 || firstNum == 7 { return .Home }
-		if firstNum == 3 { return .Delete }
-		if firstNum == 4 || firstNum == 8 { return .End }
-		if firstNum == 5 { return .PageUp }
-		if firstNum == 6 { return .PageDown }
+		if firstNum == 1 || firstNum == 7 {
+			return .Home
+		}
+		if firstNum == 3 {
+			return .Delete
+		}
+		if firstNum == 4 || firstNum == 8 {
+			return .End
+		}
+		if firstNum == 5 {
+			return .PageUp
+		}
+		if firstNum == 6 {
+			return .PageDown
+		}
 	}
 	let sb = StringBuilder.New()
 	sb.Append("CSI:")
@@ -156,12 +188,24 @@ fun DecodeCsiSequence(params: List[U8], finalByte: U8) -> KeyEvent {
 }
 
 fun DecodeSs3Sequence(finalByte: U8) -> KeyEvent {
-	if finalByte == b'A' { return .Up }
-	if finalByte == b'B' { return .Down }
-	if finalByte == b'C' { return .Right }
-	if finalByte == b'D' { return .Left }
-	if finalByte == b'H' { return .Home }
-	if finalByte == b'F' { return .End }
+	if finalByte == b'A' {
+		return .Up
+	}
+	if finalByte == b'B' {
+		return .Down
+	}
+	if finalByte == b'C' {
+		return .Right
+	}
+	if finalByte == b'D' {
+		return .Left
+	}
+	if finalByte == b'H' {
+		return .Home
+	}
+	if finalByte == b'F' {
+		return .End
+	}
 	let sb = StringBuilder.New()
 	sb.Append("SS3:")
 	sb.AppendByte(finalByte)
@@ -341,7 +385,8 @@ def KeyDecoder {
 			}
 			.Csi => {
 				if b >= 0x40 as U8 && b <= 0x7E as U8 {
-					if b == b'~' && self.buf.Len() == 3 && self.buf[0] == b'2' && self.buf[1] == b'0' && self.buf[2] == b'0' {
+					if b == b'~' && self.buf.Len() == 3 && self.buf[0] == b'2' &&
+							self.buf[1] == b'0' && self.buf[2] == b'0' {
 						// Bracketed paste start: ESC[200~
 						self.buf.Clear()
 						self.pasteBuf.Clear()
@@ -384,7 +429,8 @@ def KeyDecoder {
 				}
 			}
 			.PasteCsi => {
-				if b == b'~' && self.buf.Len() == 3 && self.buf[0] == b'2' && self.buf[1] == b'0' && self.buf[2] == b'1' {
+				if b == b'~' && self.buf.Len() == 3 && self.buf[0] == b'2' &&
+						self.buf[1] == b'0' && self.buf[2] == b'1' {
 					// Bracketed paste end: ESC[201~
 					out.Push(.Paste(BytesToStr(self.pasteBuf)))
 					self.pasteBuf.Clear()

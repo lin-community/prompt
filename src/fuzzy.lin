@@ -130,7 +130,9 @@ def FuzzySelect {
 	/// Returns the currently highlighted match metadata, if any item matches.
 
 	pub fun ActiveMatch(self) -> ?FuzzyMatch {
-		if self.cursor < 0 || self.cursor >= self.matches.Len() { return .None }
+		if self.cursor < 0 || self.cursor >= self.matches.Len() {
+			return .None
+		}
 		.Some(self.matches[self.cursor])
 	}
 
@@ -158,7 +160,7 @@ def FuzzySelect {
 	fun RecomputeMatches(var self) {
 		let q = self.query.Text()
 		var found: List[FuzzyMatch] = []
-		var matcher = FuzzyMatcher.New(q)
+		let matcher = FuzzyMatcher.New(q)
 		var i: I64 = 0
 		for i < self.items.Len() {
 			if let .Some(m) = matcher.MatchPrepared(self.itemChars[i], self.itemFold[i], i) {
@@ -194,7 +196,9 @@ def FuzzySelect {
 
 	fun MoveUp(var self) {
 		let n = self.matches.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		if self.cursor <= 0 {
 			self.MoveTo(n - 1)
 		} else {
@@ -204,7 +208,9 @@ def FuzzySelect {
 
 	fun MoveDown(var self) {
 		let n = self.matches.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		if self.cursor + 1 >= n {
 			self.MoveTo(0)
 		} else {
@@ -215,7 +221,9 @@ def FuzzySelect {
 	/// Processes a single `KeyEvent` and returns the updated `PromptStatus`.
 
 	pub fun HandleKey(var self, key: KeyEvent) -> PromptStatus {
-		if self.status != .Active { return self.status }
+		if self.status != .Active {
+			return self.status
+		}
 		match key {
 			.Esc => {
 				self.status = .Cancelled
@@ -301,7 +309,11 @@ def FuzzySelect {
 					sb.Append(self.theme.FormatHint("(no matches)"))
 				} else {
 					let start = self.scrollOffset
-					let end = if start + self.pageSize < n { start + self.pageSize } else { n }
+					let end = if start + self.pageSize < n {
+						start + self.pageSize
+					} else {
+						n
+					}
 					if start > 0 {
 						sb.Append("\n  ")
 						sb.Append(self.theme.FormatHint("↑ " + start.ToString() + " more"))
@@ -359,7 +371,9 @@ def FuzzySelect {
 		var i: I64 = 0
 		for i < keys.Len() {
 			let st = self.HandleKey(keys[i])
-			if st != .Active { break }
+			if st != .Active {
+				break
+			}
 			i += 1
 		}
 		self.Result()
