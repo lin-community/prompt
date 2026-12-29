@@ -8,10 +8,10 @@
 
 ```toml
 [dependencies]
-"lin-community/prompt" = "0.1.7"
+"lin-community/prompt" = ">=0.1.9"
 ```
 
-要求 Lin `>=0.22.0`。
+要求 Lin `>=0.22.0-rc.1`。
 
 ## 功能特性
 
@@ -64,6 +64,16 @@ lin check --deny-warnings .
 lin test --no-cache .
 lin bench .
 ```
+
+在 `Lin 0.22.0-rc.1`（`aarch64-macos`，`lin bench --opt speed --samples 5 --time 200ms .`）上实测：
+
+| 基准项 | `0.1.8` 基线 | `0.1.9` 优化后 | 加速比 | 内存 / 分配次数（`0.1.8` -> `0.1.9`） |
+| --- | --- | --- | --- | --- |
+| `BenchKeyDecoderDecode` | `10.0 us`（`5.1 MB/s`） | `2.3 us`（`22.7 MB/s`） | **4.35×** | `4.6 KB / 80a` -> `1.7 KB / 11a` |
+| `BenchDisplayWidthTruncate` | `1.5 us`（`37.9 MB/s`） | `463.6 ns`（`119.3 MB/s`） | **3.24×** | `30 B / 1a` -> `32 B / 1a` |
+| `BenchScreenBufferDiffRedraw` | `970.7 ns` | `394.1 ns` | **2.46×** | `257 B / 5a` -> `64 B / 1a` |
+| `BenchFuzzyMatcherScore200Items` | `200.3 us`（`30.5 MB/s`） | `86.3 us`（`70.8 MB/s`） | **2.32×** | `13.8 KB / 420a` -> `12.8 KB / 409a` |
+| `BenchFuzzySelectRecompute` | `713.1 us` | `320.8 us` | **2.22×** | `170.1 KB / 2,444a` -> `72.8 KB / 1,653a` |
 
 ## 许可证
 

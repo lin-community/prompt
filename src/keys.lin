@@ -1,5 +1,15 @@
 //! ANSI/VT100 escape sequence and UTF-8 key event decoder.
 
+// Printable ASCII bytes 0x20..=0x7E in `.rodata` for zero-alloc single-char slicing.
+const ASCII_PRINTABLE: String = ##" !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"##
+
+@Inline
+@NoGC
+fun AsciiCharStr(b: U8) -> String {
+	let idx = (b - 0x20u8) as I64
+	ASCII_PRINTABLE.Slice(idx, idx + 1)
+}
+
 /// Normalized terminal key event emitted by `KeyDecoder`.
 pub enum KeyEvent {
 	Char(String)
@@ -95,16 +105,16 @@ pub struct KeyDecoder {
 	lastWasCr: Bool
 }
 
+@Inline
 fun BytesToStr(bytes: List[U8]) -> String {
-	let sb = StringBuilder.New()
-	var i: I64 = 0
-	for i < bytes.Len() {
-		sb.AppendByte(bytes[i])
-		i += 1
+	if bytes.Len() == 0 {
+		return ""
 	}
-	sb.Build()
+	String.FromBytes(bytes.AsSlice())
 }
 
+@Inline
+@NoGC
 fun Utf8ExpectedLen(lead: U8) -> I64 {
 	if lead < 0x80 as U8 {
 		return 1
@@ -122,22 +132,6 @@ fun Utf8ExpectedLen(lead: U8) -> I64 {
 }
 
 fun DecodeCsiSequence(params: List[U8], finalByte: U8) -> KeyEvent {
-	// Parse first numeric parameter (before ';' if modifiers are present).
-	var firstNum: I64 = -1
-	var i: I64 = 0
-	for i < params.Len() {
-		let b = params[i]
-		if b >= b'0' && b <= b'9' {
-			if firstNum < 0 {
-				firstNum = 0
-			}
-			firstNum = firstNum * 10 + (b - b'0') as I64
-		} else {
-			break
-		}
-		i += 1
-	}
-
 	if finalByte == b'A' {
 		return .Up
 	}
@@ -160,6 +154,20 @@ fun DecodeCsiSequence(params: List[U8], finalByte: U8) -> KeyEvent {
 		return .BackTab
 	}
 	if finalByte == b'~' {
+		var firstNum: I64 = -1
+		var i: I64 = 0
+		for i < params.Len() {
+			let b = params[i]
+			if b >= b'0' && b <= b'9' {
+				if firstNum < 0 {
+					firstNum = 0
+				}
+				firstNum = firstNum * 10 + (b - b'0') as I64
+			} else {
+				break
+			}
+			i += 1
+		}
 		if firstNum == 1 || firstNum == 7 {
 			return .Home
 		}
@@ -176,7 +184,7 @@ fun DecodeCsiSequence(params: List[U8], finalByte: U8) -> KeyEvent {
 			return .PageDown
 		}
 	}
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(5 + params.Len())
 	sb.Append("CSI:")
 	var j: I64 = 0
 	for j < params.Len() {
@@ -206,7 +214,7 @@ fun DecodeSs3Sequence(finalByte: U8) -> KeyEvent {
 	if finalByte == b'F' {
 		return .End
 	}
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(5)
 	sb.Append("SS3:")
 	sb.AppendByte(finalByte)
 	.Unknown(sb.Build())
@@ -228,13 +236,9 @@ def KeyDecoder {
 
 	pub fun DecodeAll(bytes: Slice[U8]) -> List[KeyEvent] {
 		var dec = KeyDecoder.New()
-		let out = dec.FeedBytes(bytes)
-		let tail = dec.Flush()
-		var i: I64 = 0
-		for i < tail.Len() {
-			out.Push(tail[i])
-			i += 1
-		}
+		let out = List[KeyEvent].WithCapacity(bytes.Len())
+		dec.FeedBytesInto(bytes, out)
+		dec.FlushInto(out)
 		out
 	}
 
@@ -244,20 +248,20 @@ def KeyDecoder {
 		KeyDecoder.DecodeAll(raw.Bytes())
 	}
 
+	fun FeedBytesInto(var self, bytes: Slice[U8], out: List[KeyEvent]) {
+		let n = bytes.Len()
+		var i: I64 = 0
+		for i < n {
+			self.FeedByteInto(bytes[i], out)
+			i += 1
+		}
+	}
+
 	/// Feeds a byte slice into the streaming decoder and returns all complete events.
 
 	pub fun FeedBytes(var self, bytes: Slice[U8]) -> List[KeyEvent] {
-		let out: List[KeyEvent] = []
-		var i: I64 = 0
-		for i < bytes.Len() {
-			let evs = self.FeedByte(bytes[i])
-			var j: I64 = 0
-			for j < evs.Len() {
-				out.Push(evs[j])
-				j += 1
-			}
-			i += 1
-		}
+		let out = List[KeyEvent].WithCapacity(bytes.Len())
+		self.FeedBytesInto(bytes, out)
 		out
 	}
 
@@ -273,14 +277,37 @@ def KeyDecoder {
 		}
 		self.lastWasCr = false
 
-		if b == 0x0D as U8 {
-			self.lastWasCr = true
-			out.Push(.Enter)
+		if b >= 0x21 as U8 && b <= 0x7E as U8 {
+			out.Push(.Char(AsciiCharStr(b)))
 			return
 		}
 		if b == 0x1B as U8 {
 			self.state = .EscSeen
 			self.buf.Clear()
+			return
+		}
+		if b == 0x20 as U8 {
+			out.Push(.Space)
+			return
+		}
+		if b == 0x0D as U8 {
+			self.lastWasCr = true
+			out.Push(.Enter)
+			return
+		}
+		if b >= 0xC2 as U8 && b <= 0xF4 as U8 {
+			self.state = .Utf8
+			self.buf.Clear()
+			self.buf.Push(b)
+			self.utf8Expected = Utf8ExpectedLen(b)
+			return
+		}
+		if b == 0x08 as U8 || b == 0x7F as U8 {
+			out.Push(.Backspace)
+			return
+		}
+		if b == 0x09 as U8 {
+			out.Push(.Tab)
 			return
 		}
 		if b == 0x01 as U8 {
@@ -299,14 +326,6 @@ def KeyDecoder {
 			out.Push(.CtrlE)
 			return
 		}
-		if b == 0x08 as U8 || b == 0x7F as U8 {
-			out.Push(.Backspace)
-			return
-		}
-		if b == 0x09 as U8 {
-			out.Push(.Tab)
-			return
-		}
 		if b == 0x0B as U8 {
 			out.Push(.CtrlK)
 			return
@@ -323,33 +342,13 @@ def KeyDecoder {
 			out.Push(.CtrlW)
 			return
 		}
-		if b == 0x20 as U8 {
-			out.Push(.Space)
-			return
-		}
-		if b >= 0x21 as U8 && b <= 0x7E as U8 {
-			let sb = StringBuilder.New()
-			sb.AppendByte(b)
-			out.Push(.Char(sb.Build()))
-			return
-		}
-		if b >= 0xC2 as U8 && b <= 0xF4 as U8 {
-			self.state = .Utf8
-			self.buf.Clear()
-			self.buf.Push(b)
-			self.utf8Expected = Utf8ExpectedLen(b)
-			return
-		}
-		let sb = StringBuilder.New()
+		let sb = StringBuilder.WithCapacity(8)
 		sb.Append("0x")
 		sb.AppendI64(b as I64)
 		out.Push(.Unknown(sb.Build()))
 	}
 
-	/// Feeds a single byte into the decoder and returns zero or more decoded `KeyEvent`s.
-
-	pub fun FeedByte(var self, b: U8) -> List[KeyEvent] {
-		let out: List[KeyEvent] = []
+	fun FeedByteInto(var self, b: U8, out: List[KeyEvent]) {
 		match self.state {
 			.Ground => {
 				self.DecodeGroundByte(b, out)
@@ -372,9 +371,7 @@ def KeyDecoder {
 					self.buf.Clear()
 				} else if b >= 0x20 as U8 && b <= 0x7E as U8 {
 					// Alt+<printable ASCII>
-					let sb = StringBuilder.New()
-					sb.AppendByte(b)
-					out.Push(.Alt(sb.Build()))
+					out.Push(.Alt(AsciiCharStr(b)))
 					self.state = .Ground
 					self.buf.Clear()
 				} else {
@@ -471,13 +468,17 @@ def KeyDecoder {
 				}
 			}
 		}
+	}
+
+	/// Feeds a single byte into the decoder and returns zero or more decoded `KeyEvent`s.
+
+	pub fun FeedByte(var self, b: U8) -> List[KeyEvent] {
+		let out: List[KeyEvent] = []
+		self.FeedByteInto(b, out)
 		out
 	}
 
-	/// Flushes any pending incomplete escape or UTF-8 sequence.
-
-	pub fun Flush(var self) -> List[KeyEvent] {
-		let out: List[KeyEvent] = []
+	fun FlushInto(var self, out: List[KeyEvent]) {
 		match self.state {
 			.Ground => {}
 			.EscSeen => {
@@ -528,6 +529,13 @@ def KeyDecoder {
 			}
 		}
 		self.lastWasCr = false
+	}
+
+	/// Flushes any pending incomplete escape or UTF-8 sequence.
+
+	pub fun Flush(var self) -> List[KeyEvent] {
+		let out: List[KeyEvent] = []
+		self.FlushInto(out)
 		out
 	}
 }

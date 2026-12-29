@@ -94,7 +94,13 @@ def Theme {
 		if self.noColor || code.Len() == 0 || text.Len() == 0 {
 			return text
 		}
-		"\x1B[" + code + "m" + text + "\x1B[0m"
+		let sb = StringBuilder.WithCapacity(code.Len() + text.Len() + 7)
+		sb.Append("\x1B[")
+		sb.Append(code)
+		sb.AppendByte(b'm')
+		sb.Append(text)
+		sb.Append("\x1B[0m")
+		sb.Build()
 	}
 
 	pub fun FormatPrefix(self, status: PromptStatus) -> String {
@@ -184,35 +190,61 @@ pub fun AnsiCursorShow() -> String {
 
 /// Strips ANSI CSI escape sequences (`ESC [ ... final`) from `s`.
 pub fun StripAnsi(s: String) -> String {
-	let sb = StringBuilder.New()
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var firstEsc: I64 = -1
 	var i: I64 = 0
-	for i < s.Len() {
-		if s.ByteAt(i) == 0x1B as U8 && i + 1 < s.Len() && s.ByteAt(i + 1) == b'[' {
+	for i < n {
+		if bs[i] == 0x1Bu8 && i + 1 < n && bs[i + 1] == b'[' {
+			firstEsc = i
+			break
+		}
+		i += 1
+	}
+	if firstEsc < 0 {
+		return s
+	}
+	let sb = StringBuilder.WithCapacity(n)
+	if firstEsc > 0 {
+		sb.Append(s.Slice(0, firstEsc))
+	}
+	i = firstEsc
+	var segStart = firstEsc
+	for i < n {
+		if bs[i] == 0x1Bu8 && i + 1 < n && bs[i + 1] == b'[' {
+			if i > segStart {
+				sb.Append(s.Slice(segStart, i))
+			}
 			i += 2
-			for i < s.Len() {
-				let b = s.ByteAt(i)
+			for i < n {
+				let b = bs[i]
 				i += 1
-				if b >= 0x40 as U8 && b <= 0x7E as U8 {
+				if b >= 0x40u8 && b <= 0x7Eu8 {
 					break
 				}
 			}
+			segStart = i
 		} else {
-			sb.AppendByte(s.ByteAt(i))
 			i += 1
 		}
+	}
+	if segStart < n {
+		sb.Append(s.Slice(segStart, n))
 	}
 	sb.Build()
 }
 
-/// Counts the number of display lines in `rendered` (minimum `1` for non-empty strings, `0` for empty).
-pub fun CountLines(rendered: String) -> I64 {
-	if rendered.Len() == 0 {
+@Inline
+@NoGC
+fun CountLinesBytes(bs: Slice[U8]) -> I64 {
+	let n = bs.Len()
+	if n == 0 {
 		return 0
 	}
 	var lines: I64 = 1
 	var i: I64 = 0
-	for i < rendered.Len() {
-		if rendered.ByteAt(i) == b'\n' {
+	for i < n {
+		if bs[i] == b'\n' {
 			lines += 1
 		}
 		i += 1
@@ -220,18 +252,51 @@ pub fun CountLines(rendered: String) -> I64 {
 	lines
 }
 
+/// Counts the number of display lines in `rendered` (minimum `1` for non-empty strings, `0` for empty).
+pub fun CountLines(rendered: String) -> I64 {
+	CountLinesBytes(rendered.Bytes())
+}
+
 /// Builds an incremental terminal frame update that rewinds `prevLines` and renders `content`.
 pub fun RenderFrame(prevLines: I64, content: String) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(content.Len() + 24)
 	if prevLines > 1 {
-		sb.Append(AnsiCursorUp(prevLines - 1))
+		sb.Append("\x1B[")
+		sb.AppendI64(prevLines - 1)
+		sb.AppendByte(b'A')
 	}
 	if prevLines > 0 {
-		sb.Append(AnsiClearLine())
-		sb.Append(AnsiClearToEnd())
+		sb.Append("\x1B[2K\r\x1B[0J")
 	}
 	sb.Append(content)
 	sb.Build()
+}
+
+@Inline
+@NoGC
+fun CodepointWidthFast(cp: U32) -> I64 {
+	if cp < 0x0300u32 {
+		return 1
+	}
+	// Zero-width combining marks and format controls
+	if cp <= 0x036Fu32 || (cp >= 0x1AB0u32 && cp <= 0x1AFFu32) ||
+			(cp >= 0x1DC0u32 && cp <= 0x1DFFu32) || (cp >= 0x200Bu32 && cp <= 0x200Fu32) ||
+			(cp >= 0x20D0u32 && cp <= 0x20FFu32) || (cp >= 0xFE00u32 && cp <= 0xFE0Fu32) ||
+			(cp >= 0xFE20u32 && cp <= 0xFE2Fu32) {
+		return 0
+	}
+	// East Asian Wide / Fullwidth and CJK / emoji blocks
+	if cp >= 0x1100u32 &&
+			(cp <= 0x115Fu32 || (cp >= 0x2E80u32 && cp <= 0x303Eu32) ||
+			(cp >= 0x3041u32 && cp <= 0x33FFu32) || (cp >= 0x3400u32 && cp <= 0x4DBFu32) ||
+			(cp >= 0x4E00u32 && cp <= 0xA4CFu32) || (cp >= 0xA960u32 && cp <= 0xA97Fu32) ||
+			(cp >= 0xAC00u32 && cp <= 0xD7A3u32) || (cp >= 0xF900u32 && cp <= 0xFAFFu32) ||
+			(cp >= 0xFE10u32 && cp <= 0xFE19u32) || (cp >= 0xFE30u32 && cp <= 0xFE6Fu32) ||
+			(cp >= 0xFF00u32 && cp <= 0xFF60u32) || (cp >= 0xFFE0u32 && cp <= 0xFFE6u32) ||
+			(cp >= 0x1F300u32 && cp <= 0x1FAFFu32) || (cp >= 0x20000u32 && cp <= 0x3FFFDu32)) {
+		return 2
+	}
+	1
 }
 
 /// Returns the terminal cell width (0, 1, or 2) of Unicode scalar value `cp`.
@@ -239,72 +304,88 @@ pub fun RenderFrame(prevLines: I64, content: String) -> String {
 /// Covers combining marks (0), East Asian Wide/Fullwidth and emoji ranges (2),
 /// and all other codepoints (1).
 pub fun CodepointDisplayWidth(cp: U32) -> I64 {
-	// Zero-width combining marks and format controls
-	if (cp >= 0x0300 as U32 && cp <= 0x036F as U32) ||
-			(cp >= 0x1AB0 as U32 && cp <= 0x1AFF as U32) ||
-			(cp >= 0x1DC0 as U32 && cp <= 0x1DFF as U32) ||
-			(cp >= 0x200B as U32 && cp <= 0x200F as U32) ||
-			(cp >= 0x20D0 as U32 && cp <= 0x20FF as U32) ||
-			(cp >= 0xFE00 as U32 && cp <= 0xFE0F as U32) ||
-			(cp >= 0xFE20 as U32 && cp <= 0xFE2F as U32) {
-		return 0
-	}
-	// East Asian Wide / Fullwidth and CJK / emoji blocks
-	if (cp >= 0x1100 as U32 && cp <= 0x115F as U32) ||
-			(cp >= 0x2E80 as U32 && cp <= 0x303E as U32) ||
-			(cp >= 0x3041 as U32 && cp <= 0x33FF as U32) ||
-			(cp >= 0x3400 as U32 && cp <= 0x4DBF as U32) ||
-			(cp >= 0x4E00 as U32 && cp <= 0xA4CF as U32) ||
-			(cp >= 0xA960 as U32 && cp <= 0xA97F as U32) ||
-			(cp >= 0xAC00 as U32 && cp <= 0xD7A3 as U32) ||
-			(cp >= 0xF900 as U32 && cp <= 0xFAFF as U32) ||
-			(cp >= 0xFE10 as U32 && cp <= 0xFE19 as U32) ||
-			(cp >= 0xFE30 as U32 && cp <= 0xFE6F as U32) ||
-			(cp >= 0xFF00 as U32 && cp <= 0xFF60 as U32) ||
-			(cp >= 0xFFE0 as U32 && cp <= 0xFFE6 as U32) ||
-			(cp >= 0x1F300 as U32 && cp <= 0x1FAFF as U32) ||
-			(cp >= 0x20000 as U32 && cp <= 0x3FFFD as U32) {
-		return 2
-	}
-	1
+	CodepointWidthFast(cp)
 }
 
-fun DecodeNextCodepoint(s: String, i: I64) -> struct(U32, I64) {
-	let n = s.Len()
-	let b0 = s.ByteAt(i) as U32
-	if b0 < 0x80 as U32 {
-		return .(b0, 1)
+@NoGC
+fun DisplayWidthBytes(bs: Slice[U8]) -> I64 {
+	let n = bs.Len()
+	var cols: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let b0 = bs[i]
+		if b0 < 0x80u8 {
+			cols += 1
+			i += 1
+			for i + 8 <= n {
+				let acc = bs[i] | bs[i + 1] | bs[i + 2] | bs[i + 3] | bs[i + 4] | bs[i + 5] | bs[i + 6] | bs[i + 7]
+				if acc >= 0x80u8 {
+					break
+				}
+				cols += 8
+				i += 8
+			}
+		} else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2 < n {
+			let cp = (((b0 as U32) & 0x0Fu32) << 12u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 6u32) |
+				((bs[i + 2] as U32) & 0x3Fu32)
+			cols += CodepointWidthFast(cp)
+			i += 3
+		} else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1 < n {
+			let cp = (((b0 as U32) & 0x1Fu32) << 6u32) | ((bs[i + 1] as U32) & 0x3Fu32)
+			cols += CodepointWidthFast(cp)
+			i += 2
+		} else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3 < n {
+			let cp = (((b0 as U32) & 0x07u32) << 18u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 12u32) |
+				(((bs[i + 2] as U32) & 0x3Fu32) << 6u32) | ((bs[i + 3] as U32) & 0x3Fu32)
+			cols += CodepointWidthFast(cp)
+			i += 4
+		} else {
+			cols += 1
+			i += 1
+		}
 	}
-	if b0 >= 0xC2 as U32 && b0 <= 0xDF as U32 && i + 1 < n {
-		let b1 = s.ByteAt(i + 1) as U32
-		return .(((b0 & (0x1F as U32)) << (6 as U32)) | (b1 & (0x3F as U32)), 2)
-	}
-	if b0 >= 0xE0 as U32 && b0 <= 0xEF as U32 && i + 2 < n {
-		let b1 = s.ByteAt(i + 1) as U32
-		let b2 = s.ByteAt(i + 2) as U32
-		return .(((b0 & (0x0F as U32)) << (12 as U32)) | ((b1 & (0x3F as U32)) << (6 as U32)) | (b2 & (0x3F as U32)), 3)
-	}
-	if b0 >= 0xF0 as U32 && b0 <= 0xF4 as U32 && i + 3 < n {
-		let b1 = s.ByteAt(i + 1) as U32
-		let b2 = s.ByteAt(i + 2) as U32
-		let b3 = s.ByteAt(i + 3) as U32
-		return .(((b0 & (0x07 as U32)) << (18 as U32)) | ((b1 & (0x3F as U32)) << (12 as U32)) |
-			((b2 & (0x3F as U32)) << (6 as U32)) | (b3 & (0x3F as U32)), 4)
-	}
-	.(b0, 1)
+	cols
 }
 
 /// Returns the display column width of `s` accounting for wide CJK/emoji characters and combining marks.
 pub fun DisplayWidth(s: String) -> I64 {
-	let n = s.Len()
+	DisplayWidthBytes(s.Bytes())
+}
+
+@NoGC
+fun TruncateBytesIdx(bs: Slice[U8], maxCols: I64) -> I64 {
+	let n = bs.Len()
 	var cols: I64 = 0
 	var i: I64 = 0
 	for i < n {
-		let decoded = DecodeNextCodepoint(s, i)
-		cols += CodepointDisplayWidth(decoded.0)
-		i += decoded.1
+		let b0 = bs[i]
+		var w: I64 = 1
+		var step: I64 = 1
+		if b0 < 0x80u8 {
+			w = 1
+			step = 1
+		} else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2 < n {
+			let cp = (((b0 as U32) & 0x0Fu32) << 12u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 6u32) |
+				((bs[i + 2] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 3
+		} else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1 < n {
+			let cp = (((b0 as U32) & 0x1Fu32) << 6u32) | ((bs[i + 1] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 2
+		} else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3 < n {
+			let cp = (((b0 as U32) & 0x07u32) << 18u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 12u32) |
+				(((bs[i + 2] as U32) & 0x3Fu32) << 6u32) | ((bs[i + 3] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 4
+		}
+		if cols + w > maxCols {
+			break
+		}
+		cols += w
+		i += step
 	}
-	cols
+	i
 }
 
 /// Truncates `s` to at most `maxCols` display columns without splitting a wide character.
@@ -312,22 +393,58 @@ pub fun TruncateDisplayWidth(s: String, maxCols: I64) -> String {
 	if maxCols <= 0 {
 		return ""
 	}
-	let n = s.Len()
-	var cols: I64 = 0
-	var i: I64 = 0
-	for i < n {
-		let decoded = DecodeNextCodepoint(s, i)
-		let w = CodepointDisplayWidth(decoded.0)
-		if cols + w > maxCols {
-			break
-		}
-		cols += w
-		i += decoded.1
-	}
-	if i >= n {
+	let bs = s.Bytes()
+	let cut = TruncateBytesIdx(bs, maxCols)
+	if cut >= bs.Len() {
 		return s
 	}
-	s.Slice(0, i)
+	s.Slice(0, cut)
+}
+
+@NoGC
+fun SinglePassEllipsisCut(bs: Slice[U8], maxCols: I64, keepCols: I64) -> struct(Bool, I64) {
+	// Single-pass scan: returns (overflowed, cutByteAtKeepCols).
+	let n = bs.Len()
+	var cols: I64 = 0
+	var cutByte: I64 = 0
+	var cutDone = false
+	var i: I64 = 0
+	for i < n {
+		let b0 = bs[i]
+		var w: I64 = 1
+		var step: I64 = 1
+		if b0 < 0x80u8 {
+			w = 1
+			step = 1
+		} else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2 < n {
+			let cp = (((b0 as U32) & 0x0Fu32) << 12u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 6u32) |
+				((bs[i + 2] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 3
+		} else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1 < n {
+			let cp = (((b0 as U32) & 0x1Fu32) << 6u32) | ((bs[i + 1] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 2
+		} else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3 < n {
+			let cp = (((b0 as U32) & 0x07u32) << 18u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 12u32) |
+				(((bs[i + 2] as U32) & 0x3Fu32) << 6u32) | ((bs[i + 3] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 4
+		}
+		if !cutDone {
+			if cols + w <= keepCols {
+				cutByte = i + step
+			} else {
+				cutDone = true
+			}
+		}
+		if cols + w > maxCols {
+			return .(true, cutByte)
+		}
+		cols += w
+		i += step
+	}
+	.(false, n)
 }
 
 /// Truncates `s` to at most `maxCols` display columns, appending `ellipsis` when truncated.
@@ -335,50 +452,139 @@ pub fun TruncateDisplayWidthEllipsis(s: String, maxCols: I64, ellipsis: String) 
 	if maxCols <= 0 {
 		return ""
 	}
-	if DisplayWidth(s) <= maxCols {
+	let ew = DisplayWidthBytes(ellipsis.Bytes())
+	let keepCols = if ew < maxCols { maxCols - ew } else { 0 }
+	let res = SinglePassEllipsisCut(s.Bytes(), maxCols, keepCols)
+	if !res.0 {
 		return s
 	}
-	let ew = DisplayWidth(ellipsis)
 	if ew >= maxCols {
 		return TruncateDisplayWidth(ellipsis, maxCols)
 	}
-	TruncateDisplayWidth(s, maxCols - ew) + ellipsis
+	let cut = res.1
+	let sb = StringBuilder.WithCapacity(cut + ellipsis.Len())
+	if cut > 0 {
+		sb.Append(s.Slice(0, cut))
+	}
+	sb.Append(ellipsis)
+	sb.Build()
 }
 
 /// Pads `s` with trailing spaces until it reaches `width` display columns.
 pub fun PadToDisplayWidth(s: String, width: I64) -> String {
-	let w = DisplayWidth(s)
+	let w = DisplayWidthBytes(s.Bytes())
 	if w >= width {
 		return s
 	}
-	let sb = StringBuilder.New()
+	let pad = width - w
+	let sb = StringBuilder.WithCapacity(s.Len() + pad)
 	sb.Append(s)
-	var i = w
-	for i < width {
-		sb.Append(" ")
+	var i: I64 = 0
+	for i < pad {
+		sb.AppendByte(b' ')
 		i += 1
 	}
 	sb.Build()
 }
 
-/// Splits `s` into display lines (an empty string yields an empty list).
-fun SplitDisplayLines(s: String) -> List[String] {
-	let out: List[String] = []
-	let n = s.Len()
-	if n == 0 {
-		return out
-	}
-	var start: I64 = 0
-	var i: I64 = 0
-	for i < n {
-		if s.ByteAt(i) == b'\n' {
-			out.Push(s.Slice(start, i))
-			start = i + 1
+struct FrameDiffScan {
+	status: I64 // 0 = identical, 1 = prev is strict line prefix of next, 2 = line changed
+	firstDiff: I64
+	prevTotalLines: I64
+	nextDiffByte: I64
+}
+
+@NoGC
+fun ScanFrameDiff(prevBs: Slice[U8], nextBs: Slice[U8]) -> FrameDiffScan {
+	let pn = prevBs.Len()
+	let nn = nextBs.Len()
+	var pi: I64 = 0
+	var ni: I64 = 0
+	var lineIdx: I64 = 0
+	for {
+		var pEnd = pi
+		for pEnd < pn && prevBs[pEnd] != b'\n' {
+			pEnd += 1
 		}
-		i += 1
+		var nEnd = ni
+		for nEnd < nn && nextBs[nEnd] != b'\n' {
+			nEnd += 1
+		}
+		let pLen = pEnd - pi
+		let nLen = nEnd - ni
+		var same = pLen == nLen
+		if same {
+			var k: I64 = 0
+			for k < pLen {
+				if prevBs[pi + k] != nextBs[ni + k] {
+					same = false
+					break
+				}
+				k += 1
+			}
+		}
+		if !same {
+			// Count remaining lines in prev starting from pEnd.
+			var remLines = lineIdx + 1
+			var scan = pEnd
+			for scan < pn {
+				if prevBs[scan] == b'\n' {
+					remLines += 1
+				}
+				scan += 1
+			}
+			return FrameDiffScan{
+				status: 2
+				firstDiff: lineIdx
+				prevTotalLines: remLines
+				nextDiffByte: ni
+			}
+		}
+		let pHasMore = pEnd < pn
+		let nHasMore = nEnd < nn
+		if !pHasMore && !nHasMore {
+			return FrameDiffScan{
+				status: 0
+				firstDiff: lineIdx + 1
+				prevTotalLines: lineIdx + 1
+				nextDiffByte: nn
+			}
+		}
+		if !pHasMore && nHasMore {
+			return FrameDiffScan{
+				status: 1
+				firstDiff: lineIdx + 1
+				prevTotalLines: lineIdx + 1
+				nextDiffByte: nEnd + 1
+			}
+		}
+		if pHasMore && !nHasMore {
+			// Next frame has fewer lines than prev; redraw from the end of next.
+			var remLines = lineIdx + 1
+			var scan = pEnd
+			for scan < pn {
+				if prevBs[scan] == b'\n' {
+					remLines += 1
+				}
+				scan += 1
+			}
+			return FrameDiffScan{
+				status: 2
+				firstDiff: lineIdx + 1
+				prevTotalLines: remLines
+				nextDiffByte: nn
+			}
+		}
+		pi = pEnd + 1
+		ni = nEnd + 1
+		lineIdx += 1
 	}
-	out.Push(s.Slice(start, n))
-	out
+	FrameDiffScan{
+		status: 0
+		firstDiff: 0
+		prevTotalLines: 0
+		nextDiffByte: 0
+	}
 }
 
 /// Builds a minimal terminal frame diff from `prevContent` to `nextContent`.
@@ -388,50 +594,42 @@ pub fun RenderFrameDiff(prevLines: I64, prevContent: String, nextContent: String
 	if prevLines <= 0 || prevContent.Len() == 0 {
 		return nextContent
 	}
-	let prevArr = SplitDisplayLines(prevContent)
-	let nextArr = SplitDisplayLines(nextContent)
-	let minLen = if prevArr.Len() < nextArr.Len() {
-		prevArr.Len()
-	} else {
-		nextArr.Len()
-	}
-
-	var firstDiff: I64 = 0
-	for firstDiff < minLen {
-		if prevArr[firstDiff] != nextArr[firstDiff] {
-			break
+	let nextBs = nextContent.Bytes()
+	if nextBs.Len() == 0 {
+		let prevTotal = CountLinesBytes(prevContent.Bytes())
+		let rowsUp = prevTotal - 1
+		let sb = StringBuilder.WithCapacity(24)
+		if rowsUp > 0 {
+			sb.Append("\x1B[")
+			sb.AppendI64(rowsUp)
+			sb.AppendByte(b'A')
 		}
-		firstDiff += 1
-	}
-	if firstDiff == minLen && prevArr.Len() == nextArr.Len() {
-		return ""
-	}
-
-	let sb = StringBuilder.New()
-	if firstDiff == prevArr.Len() {
-		// Previous frame is an unchanged prefix of the next frame: append only the new trailing lines.
-		var i = firstDiff
-		for i < nextArr.Len() {
-			sb.Append("\n")
-			sb.Append(nextArr[i])
-			i += 1
-		}
+		sb.Append("\x1B[2K\r\x1B[0J")
 		return sb.Build()
 	}
-
-	let rowsUp = prevArr.Len() - 1 - firstDiff
-	if rowsUp > 0 {
-		sb.Append(AnsiCursorUp(rowsUp))
+	let scan = ScanFrameDiff(prevContent.Bytes(), nextBs)
+	if scan.status == 0 {
+		return ""
 	}
-	sb.Append(AnsiClearLine())
-	sb.Append(AnsiClearToEnd())
-	var i = firstDiff
-	for i < nextArr.Len() {
-		if i > firstDiff {
-			sb.Append("\n")
-		}
-		sb.Append(nextArr[i])
-		i += 1
+	let nn = nextBs.Len()
+	if scan.status == 1 {
+		let tailLen = nn - scan.nextDiffByte
+		let sb = StringBuilder.WithCapacity(tailLen + 1)
+		sb.AppendByte(b'\n')
+		sb.Append(nextContent.Slice(scan.nextDiffByte, nn))
+		return sb.Build()
+	}
+	let rowsUp = scan.prevTotalLines - 1 - scan.firstDiff
+	let tailLen = nn - scan.nextDiffByte
+	let sb = StringBuilder.WithCapacity(tailLen + 24)
+	if rowsUp > 0 {
+		sb.Append("\x1B[")
+		sb.AppendI64(rowsUp)
+		sb.AppendByte(b'A')
+	}
+	sb.Append("\x1B[2K\r\x1B[0J")
+	if scan.nextDiffByte < nn {
+		sb.Append(nextContent.Slice(scan.nextDiffByte, nn))
 	}
 	sb.Build()
 }
@@ -462,7 +660,7 @@ def ScreenBuffer {
 	/// Computes the minimal diff from the previous frame to `content`, updates state, and returns the ANSI payload.
 	pub fun NextFrame(var self, content: String) -> String {
 		let frame = RenderFrameDiff(self.prevLines, self.prevContent, content)
-		self.prevLines = CountLines(content)
+		self.prevLines = CountLinesBytes(content.Bytes())
 		self.prevContent = content
 		frame
 	}

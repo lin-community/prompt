@@ -35,24 +35,14 @@ fun ReadNextChunk[R](var reader: R, buf: List[U8]) -> I64 ! PromptError where R:
 }
 
 fun DecodeChunkEvents(var dec: KeyDecoder, buf: List[U8], n: I64) -> List[KeyEvent] {
-	let evs: List[KeyEvent] = []
+	let evs = List[KeyEvent].WithCapacity(if n > 0 { n } else { 1 })
 	if n == 0 {
-		let flushed = dec.Flush()
-		var j: I64 = 0
-		for j < flushed.Len() {
-			evs.Push(flushed[j])
-			j += 1
-		}
+		dec.FlushInto(evs)
 		return evs
 	}
 	var i: I64 = 0
 	for i < n {
-		let chunk = dec.FeedByte(buf[i])
-		var j: I64 = 0
-		for j < chunk.Len() {
-			evs.Push(chunk[j])
-			j += 1
-		}
+		dec.FeedByteInto(buf[i], evs)
 		i += 1
 	}
 	evs

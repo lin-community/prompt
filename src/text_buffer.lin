@@ -96,9 +96,16 @@ def TextBuffer {
 
 	/// Returns the buffer contents as a `String`.
 	pub fun Text(self) -> String {
-		let sb = StringBuilder.New()
+		let n = self.chars.Len()
+		if n == 0 {
+			return ""
+		}
+		if n == 1 {
+			return self.chars[0]
+		}
+		let sb = StringBuilder.WithCapacity(n * 2)
 		var i: I64 = 0
-		for i < self.chars.Len() {
+		for i < n {
 			sb.Append(self.chars[i])
 			i += 1
 		}
@@ -108,17 +115,27 @@ def TextBuffer {
 	/// Inserts UTF-8 string `ch` at the cursor and advances the cursor.
 	pub fun Insert(var self, ch: String) {
 		let inserted = SplitUtf8Chars(ch)
-		if inserted.Len() == 0 {
+		let insLen = inserted.Len()
+		if insLen == 0 {
 			return
 		}
-		let next: List[String] = []
+		if self.cursor == self.chars.Len() {
+			var j: I64 = 0
+			for j < insLen {
+				self.chars.Push(inserted[j])
+				j += 1
+			}
+			self.cursor += insLen
+			return
+		}
+		let next = List[String].WithCapacity(self.chars.Len() + insLen)
 		var i: I64 = 0
 		for i < self.cursor {
 			next.Push(self.chars[i])
 			i += 1
 		}
 		var j: I64 = 0
-		for j < inserted.Len() {
+		for j < insLen {
 			next.Push(inserted[j])
 			j += 1
 		}
@@ -127,7 +144,7 @@ def TextBuffer {
 			i += 1
 		}
 		self.chars = next
-		self.cursor += inserted.Len()
+		self.cursor += insLen
 	}
 
 	/// Deletes the character before the cursor, returning `true` if modified.
@@ -196,7 +213,12 @@ def TextBuffer {
 		if self.cursor <= 0 {
 			return
 		}
-		let next: List[String] = []
+		if self.cursor >= self.chars.Len() {
+			self.chars.Clear()
+			self.cursor = 0
+			return
+		}
+		let next = List[String].WithCapacity(self.chars.Len() - self.cursor)
 		var i = self.cursor
 		for i < self.chars.Len() {
 			next.Push(self.chars[i])

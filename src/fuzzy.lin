@@ -6,6 +6,8 @@ pub struct FuzzySelect {
 	items: List[String]
 	itemChars: List[List[U32]]
 	itemFold: List[List[U32]]
+	itemAscii: List[Bool] = []
+	itemMasks: List[U64] = []
 	placeholder: String
 	query: TextBuffer
 	matches: List[FuzzyMatch]
@@ -18,42 +20,68 @@ pub struct FuzzySelect {
 	submittedIndex: I64
 }
 
-fun PrepareItemCodepoints(items: List[String]) -> struct(List[List[U32]], List[List[U32]]) {
+fun PrepareItemIndex(items: List[String]) -> struct(List[List[U32]], List[List[U32]], List[Bool], List[U64]) {
 	let n = items.Len()
-	let charsList = List[List[U32]].WithCapacity(n)
-	let foldList = List[List[U32]].WithCapacity(n)
+	let asciiFlags = List[Bool].WithCapacity(n)
+	let masks = List[U64].WithCapacity(n)
+	var allAscii = true
 	var i: I64 = 0
 	for i < n {
-		let s = items[i]
-		let cs = List[U32].WithCapacity(s.Len())
-		DecodeCodepoints(s, cs)
-		let cn = cs.Len()
-		let fs = List[U32].WithCapacity(cn)
-		var j: I64 = 0
-		for j < cn {
-			fs.Push(FoldAsciiCodepoint(cs[j]))
-			j += 1
+		let bs = items[i].Bytes()
+		let ok = IsPureAsciiBytes(bs)
+		asciiFlags.Push(ok)
+		if ok {
+			masks.Push(ComputeAsciiMask(bs))
+		} else {
+			masks.Push(0u64)
+			allAscii = false
 		}
-		charsList.Push(cs)
-		foldList.Push(fs)
 		i += 1
 	}
-	.(charsList, foldList)
+	if allAscii {
+		return .([], [], asciiFlags, masks)
+	}
+	let charsList = List[List[U32]].WithCapacity(n)
+	let foldList = List[List[U32]].WithCapacity(n)
+	i = 0
+	for i < n {
+		if asciiFlags[i] {
+			charsList.Push([])
+			foldList.Push([])
+		} else {
+			let s = items[i]
+			let cs = List[U32].WithCapacity(s.Len())
+			DecodeCodepoints(s, cs)
+			let cn = cs.Len()
+			let fs = List[U32].WithCapacity(cn)
+			var j: I64 = 0
+			for j < cn {
+				fs.Push(FoldAsciiCodepoint(cs[j]))
+				j += 1
+			}
+			charsList.Push(cs)
+			foldList.Push(fs)
+		}
+		i += 1
+	}
+	.(charsList, foldList, asciiFlags, masks)
 }
 
 def FuzzySelect {
 	/// Creates a new `FuzzySelect` prompt over `items`.
 	pub fun New(message: String, items: List[String]) -> FuzzySelect {
 		let cloned = CloneStrings(items)
-		let prepared = PrepareItemCodepoints(cloned)
+		let prepared = PrepareItemIndex(cloned)
 		var fs = FuzzySelect{
 			message: message
 			items: cloned
 			itemChars: prepared.0
 			itemFold: prepared.1
+			itemAscii: prepared.2
+			itemMasks: prepared.3
 			placeholder: "Type to filter..."
 			query: TextBuffer.New("")
-			matches: []
+			matches: List[FuzzyMatch].WithCapacity(cloned.Len())
 			cursor: 0
 			pageSize: 10
 			scrollOffset: 0
@@ -121,7 +149,7 @@ def FuzzySelect {
 	/// Returns the original item indices of all currently matching items in ranked order.
 
 	pub fun FilteredIndices(self) -> List[I64] {
-		let out: List[I64] = []
+		let out = List[I64].WithCapacity(self.matches.Len())
 		var i: I64 = 0
 		for i < self.matches.Len() {
 			out.Push(self.matches[i].itemIndex)
@@ -163,7 +191,8 @@ def FuzzySelect {
 	fun RecomputeMatches(var self) {
 		let q = self.query.Text()
 		let n = self.items.Len()
-		var found = List[FuzzyMatch].WithCapacity(n)
+		var found = self.matches
+		found.Clear()
 		if q.Len() == 0 {
 			var i: I64 = 0
 			for i < n {
@@ -171,13 +200,40 @@ def FuzzySelect {
 				i += 1
 			}
 		} else {
-			let matcher = FuzzyMatcher.New(q)
-			var i: I64 = 0
-			for i < n {
-				if let .Some(m) = matcher.MatchPrepared(self.itemChars[i], self.itemFold[i], i) {
-					found.Push(m)
+			var matcher = FuzzyMatcher.New(q)
+			if matcher.queryAscii && self.itemChars.Len() == 0 {
+				let qMask = matcher.queryMask
+				let masks = self.itemMasks.AsSlice()
+				var i: I64 = 0
+				for i < n {
+					if (masks[i] & qMask) == qMask {
+						if let .Some(m) = matcher.MatchAsciiBytes(self.items[i].Bytes(), i) {
+							found.Push(m)
+						}
+					}
+					i += 1
 				}
-				i += 1
+			} else {
+				let qMask = matcher.queryMask
+				var i: I64 = 0
+				for i < n {
+					if matcher.queryAscii && i < self.itemAscii.Len() && self.itemAscii[i] {
+						if (self.itemMasks[i] & qMask) == qMask {
+							if let .Some(m) = matcher.MatchAsciiBytes(self.items[i].Bytes(), i) {
+								found.Push(m)
+							}
+						}
+					} else if i < self.itemChars.Len() && self.itemChars[i].Len() > 0 {
+						if let .Some(m) = matcher.MatchPrepared(self.itemChars[i], self.itemFold[i], i) {
+							found.Push(m)
+						}
+					} else {
+						if let .Some(m) = matcher.Match(self.items[i], i) {
+							found.Push(m)
+						}
+					}
+					i += 1
+				}
 			}
 			SortMatchesDesc(var found)
 		}

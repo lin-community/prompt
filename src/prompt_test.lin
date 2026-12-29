@@ -983,3 +983,50 @@ fun TestRunWithRawTerminalAndSignalsCleanup(t: ^testing.Test) {
 	t.Assert(log.Contains("-echo -icanon min 1 time 0 -isig\n"))
 	t.Assert(log.Contains("sigSavedMode\n"))
 }
+
+@Test
+fun TestOptimizedFuzzyFrameDiffDisplayWidthAndDecoderParity(t: ^testing.Test) {
+	// 1. Mixed ASCII + Unicode items in FuzzySelect with >24 items (exercises QuickSortMatches + bitmask filter).
+	let items: List[String] = []
+	var i: I64 = 0
+	for i < 24 {
+		items.Push("pkg/mod_" + i.ToString() + "/FileHandler.lin")
+		i += 1
+	}
+	items.Push("中文/FileHandler.lin")
+	items.Push("unrelated/zzz.txt")
+
+	let fs = FuzzySelect.New("Pick:", items).WithInitialQuery("fh")
+	t.Equal(fs.FilteredCount(), 25)
+	let indices = fs.FilteredIndices()
+	t.Equal(indices.Len(), 25)
+	// Shorter Unicode candidate ("中文/FileHandler.lin", 18 codepoints) scores highest;
+	// equal-length mod_0..mod_9 tie-break by ascending itemIndex.
+	t.Equal(indices[0], 24)
+	t.Equal(indices[1], 0)
+	t.Equal(indices[2], 1)
+	t.Equal(indices[10], 9)
+	t.Equal(indices[11], 10)
+
+	// 2. Single-pass TruncateDisplayWidthEllipsis edge cases.
+	t.Equal(TruncateDisplayWidthEllipsis("hello", 5, "…"), "hello")
+	t.Equal(TruncateDisplayWidthEllipsis("hello!", 5, "…"), "hell…")
+	t.Equal(TruncateDisplayWidthEllipsis("你好世界", 5, "…"), "你好…")
+	t.Equal(TruncateDisplayWidthEllipsis("你好", 1, "..."), ".")
+	t.Equal(TruncateDisplayWidthEllipsis("abc", 0, "…"), "")
+
+	// 3. Streaming RenderFrameDiff edge cases (identical, prefix-append, shrink, empty next).
+	t.Equal(RenderFrameDiff(2, "a\nb", "a\nb"), "")
+	t.Equal(RenderFrameDiff(2, "a\nb", "a\nb\nc"), "\nc")
+	let shrunk = RenderFrameDiff(3, "a\nb\nc", "a\nb")
+	t.Assert(shrunk.Contains("\x1B[2K\r\x1B[0J"))
+	let cleared = RenderFrameDiff(2, "a\nb", "")
+	t.Assert(cleared.Contains("\x1B[1A\x1B[2K\r\x1B[0J"))
+
+	// 4. KeyDecoder printable ASCII .rodata slicing & Alt+<char>.
+	let dec = KeyDecoder.DecodeString("Az~!\x1B9")
+	t.Equal(dec.Len(), 5)
+	t.Assert(KeyEquals(dec[0], .Char("A")))
+	t.Assert(KeyEquals(dec[2], .Char("~")))
+	t.Assert(KeyEquals(dec[4], .Alt("9")))
+}
