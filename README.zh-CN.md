@@ -1,8 +1,17 @@
 # prompt
 
-[English](README.md) | **简体中文**
+[English](README.md) | 简体中文
 
 纯 Lin（`[pure]`）、零依赖的交互式 CLI 提示与 TUI 组件库，提供 VT100/ANSI 按键解码、可自定义主题与确定性无头测试支持。
+
+## 安装
+
+```toml
+[dependencies]
+"lin-community/prompt" = "0.1.7"
+```
+
+要求 Lin `>=0.22.0`。
 
 ## 功能特性
 
@@ -16,7 +25,7 @@
   - `Confirm`：`(Y/n)` / `(y/N)` 默认值、键盘切换、可选即时确认。
   - `Select`：单项选择，支持视口分页、首尾回绕、vim `j`/`k` 与 `1`–`9` 快捷键。
   - `MultiSelect`：复选框、`Space` 切换、`a` 全选、视口分页与最小/最大数量校验。
-  - `FuzzySelect`：预编译 `FuzzyMatcher`（复用查询模式并缓存条目的码点）、实时大小写不敏感子序列/子串评分、`O(n log n)` 排序以及匹配字符高亮。
+  - `FuzzySelect`：预编译 `FuzzyMatcher`（复用查询模式、预分配匹配/码点列表、空查询快路径并缓存条目的码点）、实时大小写不敏感子序列/子串评分、`O(n log n)` 排序以及匹配字符高亮。
 
 ## 快速开始
 
