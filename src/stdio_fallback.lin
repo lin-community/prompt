@@ -1,6 +1,6 @@
 //! No-op standard input/output runners for WASI, where `std.process` (argv spawning) is unavailable.
 
-@file:When(BuildTarget.HAS_FS && BuildTarget.OS == .Wasi)
+@file:When(BuildTarget.HAS_FS && (BuildTarget.OS == .Wasi || !BuildTarget.HAS_THREADS))
 
 import std.os
 

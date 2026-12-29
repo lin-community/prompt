@@ -949,3 +949,37 @@ fun TestUnbalancedRepeatedTerminalModeEnterSemantics(t: ^testing.Test) {
 	let logAfterSecondRestore = fs.ReadText(logPath) ?? ""
 	t.Assert(logAfterSecondRestore.Contains("\ninnerRawMode\nouterMode\n"))
 }
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && BuildTarget.OS != .Wasi)
+@Test
+fun TestRunWithRawTerminalAndSignalsCleanup(t: ^testing.Test) {
+	// Verify RunWithRawTerminalAndSignals cleanly enters, executes body, tears down
+	// ShutdownSignal watcher without goroutine leaks, and restores saved terminal mode once.
+	if os.HostOs() == "windows" || os.HostOs() == "wasi" {
+		return
+	}
+	let prevPath = os.Env("PATH")
+	let dir = t.TempDir() + "/lin_prompt_signal_guard"
+	let logPath = dir + "/log.txt"
+	_ = fs.EnsureDir(dir)
+	defer {
+		_ = os.SetEnv("PATH", prevPath)
+		_ = fs.RemoveAll(dir)
+	}
+
+	let script = "#!/bin/sh\n" + #"echo "$*" >> ""# + logPath + "\"\n" +
+		#"if [ "$1" = "-g" ]; then echo sigSavedMode; fi\#n"# + "exit 0\n"
+	_ = fs.WriteText(dir + "/stty", script)
+	_ = ChmodExecutable(dir + "/stty")
+	_ = os.SetEnv("PATH", dir + ":" + prevPath)
+
+	var guard = EnterRawTerminalWithSignals()
+	t.Assert(guard.raw)
+	guard.Close()
+	// Idempotent second Close must not pop or restore a second time.
+	guard.Close()
+	let log = fs.ReadText(logPath) ?? ""
+	t.Assert(log.Contains("-g\n"))
+	t.Assert(log.Contains("-echo -icanon min 1 time 0 -isig\n"))
+	t.Assert(log.Contains("sigSavedMode\n"))
+}

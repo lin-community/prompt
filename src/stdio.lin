@@ -1,21 +1,15 @@
-//! Standard input/output convenience runners guarded by `BuildTarget.HAS_FS`.
+//! Standard input/output convenience runners with native `SIGINT`/`SIGTERM` terminal restoration.
 
-@file:When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS && BuildTarget.OS != .Wasi)
+@file:When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && BuildTarget.OS != .Wasi)
 
+import core.atomic
 import std.os
 import std.process
 
 /// Saved original `stty -g` settings captured before entering raw/cbreak mode.
-/// A stack is used so nested prompts restore the previous (outer) mode exactly.
-/// Each successful `TryEnterRawTerminalMode` pushes one capture and each
-/// `RestoreTerminalMode` pops exactly one, so callers must balance every
-/// successful enter with one restore; an unbalanced enter leaves its capture
-/// pending for a later restore.
-///
-/// `std.process.Command` executes `stty` directly via argv (never through a shell),
-/// so this string is passed back verbatim as a single argument without quoting concerns.
-// SAFETY: Mutable global state for the process's single controlling TTY stack; only accessed via PushSavedTerminalMode/PopSavedTerminalMode and callers must serialize enter/restore calls.
-unsafe var gSavedTerminalModes: List[String] = []
+/// A mutex-protected stack is used so nested prompts and `SIGINT`/`SIGTERM` signal
+/// cleanup handlers restore the previous (outer) mode exactly without data races.
+let gSavedTerminalModes: Mutex[List[String]] = Mutex[List[String]].New([])
 
 /// Returns the legacy shell command string used to switch a Unix TTY into raw/cbreak mode.
 ///
@@ -54,23 +48,11 @@ fun TrimAsciiWhitespace(s: String) -> String {
 }
 
 fun PushSavedTerminalMode(mode: String) {
-	// SAFETY: Callers serialize terminal-mode enter/restore on the controlling TTY; pushes a `stty -g` snapshot onto gSavedTerminalModes.
-	unsafe {
-		gSavedTerminalModes.Push(mode)
-	}
+	gSavedTerminalModes.With { stack => stack.Push(mode) }
 }
 
 fun PopSavedTerminalMode() -> ?String {
-	// SAFETY: Callers serialize terminal-mode enter/restore on the controlling TTY; checks Len() before indexing gSavedTerminalModes[n - 1] and popping.
-	unsafe {
-		let n = gSavedTerminalModes.Len()
-		if n == 0 {
-			return .None
-		}
-		let mode = gSavedTerminalModes[n - 1]
-		_ = gSavedTerminalModes.Pop()
-		.Some(mode)
-	}
+	gSavedTerminalModes.With { stack => stack.Pop() }
 }
 
 /// Runs `stty` with `args` through argv (no shell) and returns `true` on exit status 0.
@@ -158,17 +140,86 @@ pub fun RestoreTerminalEcho() {
 	RestoreTerminalMode()
 }
 
+/// RAII guard that enters raw terminal mode and subscribes to OS `SIGINT`/`SIGTERM`
+/// via `std.os.ShutdownSignal`, guaranteeing single-shot terminal restoration on exit or signal.
+struct RawTerminalSignalGuard {
+	raw: Bool
+	restored: ^atomic.Bool
+	stopCh: Channel[Bool]
+	sub: ?os.SignalSubscription
+	watcher: ?Task[Unit]
+}
+
+fun EnterRawTerminalWithSignals() -> RawTerminalSignalGuard {
+	let raw = TryEnterRawTerminalMode()
+	let restored = box atomic.Bool.New(false)
+	let stopCh = Channel[Bool].New(1)
+	var subOpt: ?os.SignalSubscription = .None
+	var watcherOpt: ?Task[Unit] = .None
+	if raw {
+		match os.ShutdownSignal() {
+			.Ok(sub) => {
+				let sigCh = sub.ch
+				let watcher = spawn {
+					select {
+						let _ = <-sigCh {
+							if restored.CompareExchange(false, true) {
+								RestoreTerminalMode()
+								os.WriteStdout("\r\n")
+								os.FlushStdout()
+							}
+						}
+						<-stopCh {}
+					}
+				}
+				subOpt = .Some(sub)
+				watcherOpt = .Some(watcher)
+			}
+			.Err(_) => {}
+		}
+	}
+	RawTerminalSignalGuard{
+		raw: raw
+		restored: restored
+		stopCh: stopCh
+		sub: subOpt
+		watcher: watcherOpt
+	}
+}
+
+def RawTerminalSignalGuard {
+	fun Close(var self) {
+		_ = self.stopCh.TrySend(true)
+		match self.watcher {
+			.Some(w) => {
+				w.Join()
+				self.watcher = .None
+			}
+			.None => {}
+		}
+		match self.sub {
+			.Some(s) => {
+				var sub = s
+				sub.Close()
+				self.sub = .None
+			}
+			.None => {}
+		}
+		if self.raw && self.restored.CompareExchange(false, true) {
+			RestoreTerminalMode()
+		}
+	}
+}
+
 def Input {
 	/// Runs this `Input` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
-	/// terminal state is restored on completion, cancellation, or error.
+	/// terminal state is restored on completion, cancellation, error, or `SIGINT`/`SIGTERM`.
 	pub fun Prompt(var self) -> String ! PromptError {
-		let raw = TryEnterRawTerminalMode()
+		var guard = EnterRawTerminalWithSignals()
 		defer {
-			if raw {
-				RestoreTerminalMode()
-			}
+			guard.Close()
 		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
@@ -182,13 +233,11 @@ def Password {
 	/// Runs this `Password` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, terminal echo and canonical line buffering are disabled before reading
-	/// and the original terminal state is restored on completion, cancellation, or error.
+	/// and the original terminal state is restored on completion, cancellation, error, or `SIGINT`/`SIGTERM`.
 	pub fun Prompt(var self) -> String ! PromptError {
-		let raw = TryEnterRawTerminalMode()
+		var guard = EnterRawTerminalWithSignals()
 		defer {
-			if raw {
-				RestoreTerminalMode()
-			}
+			guard.Close()
 		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
@@ -202,13 +251,11 @@ def Confirm {
 	/// Runs this `Confirm` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
-	/// terminal state is restored on completion, cancellation, or error.
+	/// terminal state is restored on completion, cancellation, error, or `SIGINT`/`SIGTERM`.
 	pub fun Prompt(var self) -> Bool ! PromptError {
-		let raw = TryEnterRawTerminalMode()
+		var guard = EnterRawTerminalWithSignals()
 		defer {
-			if raw {
-				RestoreTerminalMode()
-			}
+			guard.Close()
 		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
@@ -222,13 +269,11 @@ def Select {
 	/// Runs this `Select` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
-	/// terminal state is restored on completion, cancellation, or error.
+	/// terminal state is restored on completion, cancellation, error, or `SIGINT`/`SIGTERM`.
 	pub fun Prompt(var self) -> I64 ! PromptError {
-		let raw = TryEnterRawTerminalMode()
+		var guard = EnterRawTerminalWithSignals()
 		defer {
-			if raw {
-				RestoreTerminalMode()
-			}
+			guard.Close()
 		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
@@ -242,13 +287,11 @@ def MultiSelect {
 	/// Runs this `MultiSelect` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
-	/// terminal state is restored on completion, cancellation, or error.
+	/// terminal state is restored on completion, cancellation, error, or `SIGINT`/`SIGTERM`.
 	pub fun Prompt(var self) -> List[I64] ! PromptError {
-		let raw = TryEnterRawTerminalMode()
+		var guard = EnterRawTerminalWithSignals()
 		defer {
-			if raw {
-				RestoreTerminalMode()
-			}
+			guard.Close()
 		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
@@ -262,13 +305,11 @@ def FuzzySelect {
 	/// Runs this `FuzzySelect` prompt interactively on process `stdin` and `stdout`.
 	///
 	/// On Unix TTYs, raw/cbreak input mode is entered before reading and the original
-	/// terminal state is restored on completion, cancellation, or error.
+	/// terminal state is restored on completion, cancellation, error, or `SIGINT`/`SIGTERM`.
 	pub fun Prompt(var self) -> I64 ! PromptError {
-		let raw = TryEnterRawTerminalMode()
+		var guard = EnterRawTerminalWithSignals()
 		defer {
-			if raw {
-				RestoreTerminalMode()
-			}
+			guard.Close()
 		}
 		var stdin = os.Stdin.New()
 		var stdout = os.Stdout.New()
