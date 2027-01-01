@@ -1,0 +1,216 @@
+//! Terminal Unicode cell display-width calculation, truncation, and padding helpers.
+
+@Inline
+@NoGC
+fun CodepointWidthFast(cp: U32) -> I64 {
+	if cp < 0x0300u32 {
+		return 1
+	}
+	// Zero-width combining marks and format controls
+	if cp <= 0x036Fu32 || (cp >= 0x1AB0u32 && cp <= 0x1AFFu32) ||
+			(cp >= 0x1DC0u32 && cp <= 0x1DFFu32) || (cp >= 0x200Bu32 && cp <= 0x200Fu32) ||
+			(cp >= 0x20D0u32 && cp <= 0x20FFu32) || (cp >= 0xFE00u32 && cp <= 0xFE0Fu32) ||
+			(cp >= 0xFE20u32 && cp <= 0xFE2Fu32) {
+		return 0
+	}
+	// East Asian Wide / Fullwidth and CJK / emoji blocks
+	if cp >= 0x1100u32 &&
+			(cp <= 0x115Fu32 || (cp >= 0x2E80u32 && cp <= 0x303Eu32) ||
+			(cp >= 0x3041u32 && cp <= 0x33FFu32) || (cp >= 0x3400u32 && cp <= 0x4DBFu32) ||
+			(cp >= 0x4E00u32 && cp <= 0xA4CFu32) || (cp >= 0xA960u32 && cp <= 0xA97Fu32) ||
+			(cp >= 0xAC00u32 && cp <= 0xD7A3u32) || (cp >= 0xF900u32 && cp <= 0xFAFFu32) ||
+			(cp >= 0xFE10u32 && cp <= 0xFE19u32) || (cp >= 0xFE30u32 && cp <= 0xFE6Fu32) ||
+			(cp >= 0xFF00u32 && cp <= 0xFF60u32) || (cp >= 0xFFE0u32 && cp <= 0xFFE6u32) ||
+			(cp >= 0x1F300u32 && cp <= 0x1FAFFu32) || (cp >= 0x20000u32 && cp <= 0x3FFFDu32)) {
+		return 2
+	}
+	1
+}
+
+/// Returns the terminal cell width (0, 1, or 2) of Unicode scalar value `cp`.
+///
+/// Covers combining marks (0), East Asian Wide/Fullwidth and emoji ranges (2),
+/// and all other codepoints (1).
+pub fun CodepointDisplayWidth(cp: U32) -> I64 {
+	CodepointWidthFast(cp)
+}
+
+@NoGC
+fun DisplayWidthBytes(bs: Slice[U8]) -> I64 {
+	let n = bs.Len()
+	var cols: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let b0 = bs[i]
+		if b0 < 0x80u8 {
+			cols += 1
+			i += 1
+			for i + 8 <= n {
+				let acc = bs[i] | bs[i + 1] | bs[i + 2] | bs[i + 3] | bs[i + 4] | bs[i + 5] | bs[i + 6] | bs[i + 7]
+				if acc >= 0x80u8 {
+					break
+				}
+				cols += 8
+				i += 8
+			}
+		} else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2 < n {
+			let cp = (((b0 as U32) & 0x0Fu32) << 12u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 6u32) |
+				((bs[i + 2] as U32) & 0x3Fu32)
+			cols += CodepointWidthFast(cp)
+			i += 3
+		} else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1 < n {
+			let cp = (((b0 as U32) & 0x1Fu32) << 6u32) | ((bs[i + 1] as U32) & 0x3Fu32)
+			cols += CodepointWidthFast(cp)
+			i += 2
+		} else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3 < n {
+			let cp = (((b0 as U32) & 0x07u32) << 18u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 12u32) |
+				(((bs[i + 2] as U32) & 0x3Fu32) << 6u32) | ((bs[i + 3] as U32) & 0x3Fu32)
+			cols += CodepointWidthFast(cp)
+			i += 4
+		} else {
+			cols += 1
+			i += 1
+		}
+	}
+	cols
+}
+
+/// Returns the display column width of `s` accounting for wide CJK/emoji characters and combining marks.
+pub fun DisplayWidth(s: String) -> I64 {
+	DisplayWidthBytes(s.Bytes())
+}
+
+@NoGC
+fun TruncateBytesIdx(bs: Slice[U8], maxCols: I64) -> I64 {
+	let n = bs.Len()
+	var cols: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let b0 = bs[i]
+		var w: I64 = 1
+		var step: I64 = 1
+		if b0 < 0x80u8 {
+			w = 1
+			step = 1
+		} else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2 < n {
+			let cp = (((b0 as U32) & 0x0Fu32) << 12u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 6u32) |
+				((bs[i + 2] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 3
+		} else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1 < n {
+			let cp = (((b0 as U32) & 0x1Fu32) << 6u32) | ((bs[i + 1] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 2
+		} else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3 < n {
+			let cp = (((b0 as U32) & 0x07u32) << 18u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 12u32) |
+				(((bs[i + 2] as U32) & 0x3Fu32) << 6u32) | ((bs[i + 3] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 4
+		}
+		if cols + w > maxCols {
+			break
+		}
+		cols += w
+		i += step
+	}
+	i
+}
+
+/// Truncates `s` to at most `maxCols` display columns without splitting a wide character.
+pub fun TruncateDisplayWidth(s: String, maxCols: I64) -> String {
+	if maxCols <= 0 {
+		return ""
+	}
+	let bs = s.Bytes()
+	let cut = TruncateBytesIdx(bs, maxCols)
+	if cut >= bs.Len() {
+		return s
+	}
+	s.Slice(0, cut)
+}
+
+@NoGC
+fun SinglePassEllipsisCut(bs: Slice[U8], maxCols: I64, keepCols: I64) -> struct(Bool, I64) {
+	// Single-pass scan: returns (overflowed, cutByteAtKeepCols).
+	let n = bs.Len()
+	var cols: I64 = 0
+	var cutByte: I64 = 0
+	var cutDone = false
+	var i: I64 = 0
+	for i < n {
+		let b0 = bs[i]
+		var w: I64 = 1
+		var step: I64 = 1
+		if b0 < 0x80u8 {
+			w = 1
+			step = 1
+		} else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2 < n {
+			let cp = (((b0 as U32) & 0x0Fu32) << 12u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 6u32) |
+				((bs[i + 2] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 3
+		} else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1 < n {
+			let cp = (((b0 as U32) & 0x1Fu32) << 6u32) | ((bs[i + 1] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 2
+		} else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3 < n {
+			let cp = (((b0 as U32) & 0x07u32) << 18u32) | (((bs[i + 1] as U32) & 0x3Fu32) << 12u32) |
+				(((bs[i + 2] as U32) & 0x3Fu32) << 6u32) | ((bs[i + 3] as U32) & 0x3Fu32)
+			w = CodepointWidthFast(cp)
+			step = 4
+		}
+		if !cutDone {
+			if cols + w <= keepCols {
+				cutByte = i + step
+			} else {
+				cutDone = true
+			}
+		}
+		if cols + w > maxCols {
+			return .(true, cutByte)
+		}
+		cols += w
+		i += step
+	}
+	.(false, n)
+}
+
+/// Truncates `s` to at most `maxCols` display columns, appending `ellipsis` when truncated.
+pub fun TruncateDisplayWidthEllipsis(s: String, maxCols: I64, ellipsis: String) -> String {
+	if maxCols <= 0 {
+		return ""
+	}
+	let ew = DisplayWidthBytes(ellipsis.Bytes())
+	let keepCols = if ew < maxCols { maxCols - ew } else { 0 }
+	let res = SinglePassEllipsisCut(s.Bytes(), maxCols, keepCols)
+	if !res.0 {
+		return s
+	}
+	if ew >= maxCols {
+		return TruncateDisplayWidth(ellipsis, maxCols)
+	}
+	let cut = res.1
+	let sb = StringBuilder.WithCapacity(cut + ellipsis.Len())
+	if cut > 0 {
+		sb.Append(s.Slice(0, cut))
+	}
+	sb.Append(ellipsis)
+	sb.Build()
+}
+
+/// Pads `s` with trailing spaces until it reaches `width` display columns.
+pub fun PadToDisplayWidth(s: String, width: I64) -> String {
+	let w = DisplayWidthBytes(s.Bytes())
+	if w >= width {
+		return s
+	}
+	let pad = width - w
+	let sb = StringBuilder.WithCapacity(s.Len() + pad)
+	sb.Append(s)
+	var i: I64 = 0
+	for i < pad {
+		sb.AppendByte(b' ')
+		i += 1
+	}
+	sb.Build()
+}

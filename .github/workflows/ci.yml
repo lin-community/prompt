@@ -50,10 +50,81 @@ jobs:
         run: lin fmt --check .
 
       - name: Static check
-        run: lin check --deny-warnings .
+        run: lin check --deny-warnings --include-tests .
 
       - name: Run tests
         run: lin test --no-cache -v .
 
       - name: Run tests with race detector
-        run: lin test --no-cache --race .
+        if: runner.os == 'Linux'
+        run: lin test --no-cache --race -v .
+
+      - name: Run optimized tests
+        run: lin test --no-cache --opt speed .
+
+      - name: Pure-Lin, zero-unsafe & <=600L non-test source gate
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def strip_comments_and_strings(line):
+              out = []
+              i = 0
+              in_str = False
+              n = len(line)
+              while i < n:
+                  c = line[i]
+                  if in_str:
+                      if c == "\\" and i + 1 < n:
+                          i += 2
+                          continue
+                      if c == '"':
+                          in_str = False
+                      i += 1
+                  else:
+                      if c == "/" and i + 1 < n and line[i + 1] == "/":
+                          break
+                      if c == '"':
+                          in_str = True
+                          out.append(" ")
+                          i += 1
+                      else:
+                          out.append(c)
+                          i += 1
+              return "".join(out)
+
+          ffi_hits = []
+          unsafe_hits = []
+          size_hits = []
+          for p in sorted(pathlib.Path("src").rglob("*.lin")):
+              if p.name.endswith("_test.lin") or p.name.endswith("_bench_test.lin"):
+                  continue
+              lines = p.read_text(encoding="utf-8").splitlines()
+              if len(lines) > 600:
+                  size_hits.append(f"{p.as_posix()}: {len(lines)} > 600")
+              for i, raw in enumerate(lines, 1):
+                  code = strip_comments_and_strings(raw)
+                  if re.search(r"std\.ffi|core\.ffi|@Extern|@Link", code):
+                      ffi_hits.append(f"{p.as_posix()}:{i}: {raw.strip()}")
+                  if re.search(r"\bunsafe\b", code):
+                      unsafe_hits.append(f"{p.as_posix()}:{i}: {raw.strip()}")
+
+          if ffi_hits:
+              print("ERROR: non-test source violates pure-Lin boundary:")
+              for h in ffi_hits:
+                  print(" ", h)
+              sys.exit(1)
+          if unsafe_hits:
+              print("ERROR: non-test source contains forbidden unsafe usage:")
+              for h in unsafe_hits:
+                  print(" ", h)
+              sys.exit(1)
+          if size_hits:
+              print("ERROR: non-test .lin file exceeds 600 lines:")
+              for h in size_hits:
+                  print(" ", h)
+              sys.exit(1)
+          print("Pure-Lin, zero-unsafe & <=600L non-test gate passed.")
+          PY
