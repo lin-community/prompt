@@ -8,10 +8,10 @@ Pure-Lin (`[pure]`), zero-dependency interactive CLI prompts and TUI components 
 
 ```toml
 [dependencies]
-"lin-community/prompt" = ">=0.1.9"
+"lin-community/prompt" = ">=0.1.12"
 ```
 
-Requires Lin `>=0.22.0-rc.1`.
+Requires Lin `>=0.22.0`.
 
 ## Features
 

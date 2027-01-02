@@ -145,7 +145,7 @@ pub fun RestoreTerminalEcho() {
 struct RawTerminalSignalGuard {
 	raw: Bool
 	restored: ^atomic.Bool
-	stopCh: Channel[Bool]
+	stopCh: Channel[Unit]
 	sub: ?os.SignalSubscription
 	watcher: ?Task[Unit]
 }
@@ -153,7 +153,7 @@ struct RawTerminalSignalGuard {
 fun EnterRawTerminalWithSignals() -> RawTerminalSignalGuard {
 	let raw = TryEnterRawTerminalMode()
 	let restored = box atomic.Bool.New(false)
-	let stopCh = Channel[Bool].New(1)
+	let stopCh = Channel[Unit].New(1)
 	var subOpt: ?os.SignalSubscription = .None
 	var watcherOpt: ?Task[Unit] = .None
 	if raw {
@@ -189,7 +189,7 @@ fun EnterRawTerminalWithSignals() -> RawTerminalSignalGuard {
 
 def RawTerminalSignalGuard {
 	fun Close(var self) {
-		_ = self.stopCh.TrySend(true)
+		_ = self.stopCh.TrySend(.())
 		match self.watcher {
 			.Some(w) => {
 				w.Join()

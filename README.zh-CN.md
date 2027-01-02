@@ -8,10 +8,10 @@
 
 ```toml
 [dependencies]
-"lin-community/prompt" = ">=0.1.9"
+"lin-community/prompt" = ">=0.1.12"
 ```
 
-要求 Lin `>=0.22.0-rc.1`。
+要求 Lin `>=0.22.0`。
 
 ## 功能特性
 
